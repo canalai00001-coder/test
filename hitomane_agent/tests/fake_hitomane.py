@@ -44,6 +44,9 @@ class State:
         self.last_filter = None   # 最後の検索の条件（日付の検索）
         self.export_csv = None    # 取出予約したときの CSV（cp932）
         self.work_status = None   # お仕事情報の取込の結果（None なら import_status と同じ）
+        # 募集番号の検索（numbering.py）用：募集管理にある募集番号。設定すると「募集番号」の検索が実物と同じ前方一致になる
+        self.codes = None
+        self.searches = []        # 募集番号で検索した語
         self.work_detail = None
 
 
@@ -179,9 +182,17 @@ def make_handler(st: State):
                                       "<tr><th>媒体</th><td>自社</td></tr>"
                                       f"<tr><th>募集番号<span class=req>必須</span></th><td><input type=text name='record[c01]' value='{st.code}'></td></tr>"
                                       "</table><button type=submit>保存する</button></form>")
+            if u.path.startswith("/m66w/rec_recruitments/edit/c") and st.codes is not None:
+                code = st.codes[int(u.path.rsplit("/c", 1)[1])]
+                return self.send(200, f"<form><input type=text name='recruitment_medium[code]' id=recruitment_medium_code value='{code}'></form>")
             if u.path == "/m66w/rec_recruitments/update_table":
                 word, field = q.get("search", [""])[0], q.get("search_recruitments", [""])[0]
                 st.last_search = (word, field)
+                if st.codes is not None and field in ("code", ""):
+                    st.searches.append(word)
+                    hit = [i for i, c in enumerate(st.codes) if c.startswith(word)]  # 実物と同じ前方一致
+                    links = "".join(f"<a href=/m66w/rec_recruitments/edit/c{i}>詳細</a>" for i in hit[:20])  # 1ページ20件
+                    return self.send(200, f"<div class=count>全{len(hit)}件</div>{links}", ctype="text/plain; charset=utf-8")
                 n = st.hits if word else 50000
                 if st.jobs is not None:
                     def day(k):

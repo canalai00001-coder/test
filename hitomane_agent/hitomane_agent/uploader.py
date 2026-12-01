@@ -28,7 +28,7 @@ from pathlib import Path
 
 from playwright.sync_api import Page, sync_playwright
 
-from . import site, work_numbers
+from . import numbering, site, work_numbers
 
 
 def _rows(path: Path) -> int | None:
@@ -80,6 +80,82 @@ class HitomaneUploader:
             try:
                 return {"total": self._total(page), "branches": site.branches(page, self.info)}
             finally:
+                browser.close()
+
+    # ---- 募集番号（numbering.py。2026-12-01）
+
+    _FETCH = """async (url) => {
+      const r = await fetch(url, {headers: {'X-Requested-With': 'XMLHttpRequest'}, credentials: 'same-origin'});
+      return await r.text();
+    }"""
+    _CODE = """async (url) => {
+      const r = await fetch(url, {credentials: 'same-origin'});
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      const el = doc.querySelector('#recruitment_medium_code');
+      return el ? el.value : '';
+    }"""
+
+    def _search(self, page: Page, word: str) -> tuple[int, list[str]]:
+        """募集管理を募集番号で検索（画面の検索と同じ送り先を直接呼ぶ）。(件数, edit の番号, 原稿のリンク)。"""
+        from urllib.parse import quote
+        url = site.url(self.info, "rec_recruitments/update_table") + f"?escape=false&search={quote(word)}&search_recruitments=code"
+        text = page.evaluate(self._FETCH, url)
+        m = re.search(r"全([\d,]+)件", text)
+        count = int(m.group(1).replace(",", "")) if m else 0
+        ids = list(dict.fromkeys(re.findall(r"rec_recruitments/edit/(\w+)", text)))
+        return count, ids
+
+    def _read_codes(self, page: Page, ids: list[str]) -> list[str]:
+        return [page.evaluate(self._CODE, site.url(self.info, f"rec_recruitments/edit/{i}")) for i in ids]
+
+    def _searcher(self, page: Page):
+        def search(word):
+            count, ids = self._search(page, word)
+            if count and count <= numbering.READ_LIMIT:
+                return count, self._read_codes(page, ids[:numbering.READ_LIMIT])
+            return count, None
+        return search
+
+    def _clear_search(self, page: Page) -> None:
+        try:  # 検索の条件が担当者の画面に残らないように、空で検索し直しておく
+            page.evaluate(self._FETCH, site.url(self.info, "rec_recruitments/update_table") + "?escape=false&search=&search_recruitments=")
+        except Exception:
+            pass
+
+    def last_code(self, stem: str | None = None) -> tuple[str, str] | None:
+        """ヒトマネにある最後の募集番号と、その文字の部分。stem が無ければ、一覧の原稿の募集番号でいちばん多い文字の部分を使う。"""
+        with sync_playwright() as p:
+            browser, page = self._open(p)
+            try:
+                page.goto(site.url(self.info, "rec_recruitments"))
+                if not stem:
+                    _, ids = self._search(page, "")
+                    stems = {}
+                    for c in self._read_codes(page, ids[:10]):
+                        try:
+                            s, digits = numbering.split(c)
+                        except numbering.NumberingError:
+                            continue
+                        if not digits.startswith("0"):
+                            stems[s] = stems.get(s, 0) + 1
+                    if not stems:
+                        return None
+                    stem = max(stems, key=stems.get)
+                last = numbering.find_last(stem, lambda w: self._search(page, w)[0] > 0)
+                return (f"{stem}{last}", stem) if last is not None else None
+            finally:
+                self._clear_search(page)
+                browser.close()
+
+    def codes_in_use(self, codes: list[str]) -> list[str]:
+        """codes のうち、ヒトマネにすでにある募集番号（例を最大5つ。無ければ空）。"""
+        with sync_playwright() as p:
+            browser, page = self._open(p)
+            try:
+                page.goto(site.url(self.info, "rec_recruitments"))
+                return numbering.in_use(codes, self._searcher(page))
+            finally:
+                self._clear_search(page)
                 browser.close()
 
     def _total(self, page: Page) -> int | None:

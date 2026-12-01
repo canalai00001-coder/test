@@ -244,8 +244,17 @@ def cmd_schedule(args) -> int:
         print("中止しました")
         return 1
 
+    numbers = plan.entry_numbers()
+    if not args.dry_run:
+        for company in _need_numbers(targets, numbers):
+            found = _find_last_code(infos[company], settings, args.headed)
+            if found is None:
+                print(f"{company}：「募集番号の先頭」が空で、前回の続きも分かりません。ヒトマネでも最後の募集番号を見つけられませんでした。"
+                      "最初の行の「募集番号の先頭」を入れてください")
+                return 1
+            numbers[company] = found
     try:
-        gen_targets = plan.to_targets(targets, today, plan.entry_numbers())
+        gen_targets = plan.to_targets(targets, today, numbers)
     except RuntimeError as e:
         print(e)
         return 1
@@ -271,7 +280,8 @@ def cmd_schedule(args) -> int:
                 text, ok = f"テスト済み（{datetime.now():%m/%d %H:%M}）{len(ms.rows)}件・チェック {res['status']} {name}", True
             else:
                 paths = workflow.write_csvs(ms, settings, rules)
-                code, text = _import(ms, infos[p.company], paths, settings, rules, args.headed, stop_over_limit=True)
+                code, text = _import(ms, infos[p.company], paths, settings, rules, args.headed, stop_over_limit=True,
+                                     check_codes=True)
                 ok = code == 0
                 if ok:
                     text += f" {name}"
@@ -285,6 +295,52 @@ def cmd_schedule(args) -> int:
                 print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
     print(f"\n{len(targets)}件中 {len(targets) - failed}件 {'テストできました' if args.dry_run else '入稿しました'}")
     return 0 if not failed else 2
+
+
+def _codes_problem(up, ms) -> str | None:
+    """これから入れる募集番号が、ヒトマネにもう無いか（あれば上書きになるので止める理由）。"""
+    from . import numbering
+
+    codes = [r.get("募集番号", "") for r in ms.rows]
+    print("募集番号がヒトマネで空いているか確かめています…")
+    try:
+        used = up.codes_in_use(codes)
+    except numbering.NumberingError as e:
+        return f"募集番号を確かめられません：{e}"
+    if used:
+        return (f"募集番号 {'、'.join(used)} がヒトマネにもうあります。このまま入れると既存の原稿が上書きされるため止めました。"
+                "「募集番号の先頭」に空いている番号を入れてください")
+    print("募集番号は空いていました")
+    return None
+
+
+def _need_numbers(plans, numbers: dict) -> list[str]:
+    """最初の行の「募集番号の先頭」が空で、前回の続きも覚えていない会社（手作業から移ってきた会社）。"""
+    out, seen = [], set()
+    for p in plans:
+        if p.company in seen:
+            continue
+        seen.add(p.company)
+        if not p.prefix and not numbers.get(p.company):
+            out.append(p.company)
+    return out
+
+
+def _find_last_code(info, settings, headed=False) -> str | None:
+    """ヒトマネで最後の募集番号を探し、その続きの番号を返す（numbering.py）。"""
+    from . import numbering
+    from .uploader import HitomaneUploader
+
+    company = info.get("company", "")
+    print(f"{company}：「募集番号の先頭」が空で、前回の続きも覚えていないため、ヒトマネで最後の募集番号を探しています…（1〜2分）")
+    up = HitomaneUploader(info, settings["hitomane"], config.OUTPUT_DIR / "募集番号の確認", headed=headed)
+    found = up.last_code()
+    if found is None:
+        return None
+    last, stem = found
+    nxt = stem + str(int(numbering.split(last)[1]) + 1)
+    print(f"{company}：ヒトマネの最後の募集番号は {last} でした。続きの {nxt} から振ります")
+    return nxt
 
 
 def _generate_plan(plans, gen_targets, base, settings, today) -> dict:
@@ -386,7 +442,8 @@ def cmd_upload(args) -> int:
     return code
 
 
-def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_limit=False) -> tuple[int, str]:
+def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_limit=False,
+            check_codes=False) -> tuple[int, str]:
     """ログインして全件数・拠点を確かめてから取り込む。（終了コード, 実行結果の一言）。"""
     from .uploader import HitomaneUploader
 
@@ -399,6 +456,8 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
     if not stop and stop_over_limit and acct["total"] is not None and acct["total"] + len(ms.rows) > rules["total_limit"]:
         stop = (f"募集管理の全件数 {acct['total']:,}件に {len(ms.rows):,}件を足すと上限 {rules['total_limit']:,}件を超えます。"
                 "先に取り下げてください")
+    if not stop and check_codes:
+        stop = _codes_problem(up, ms)
     if stop:
         print(f"入稿しません: {stop}")
         return 1, f"入稿しません：{stop}"

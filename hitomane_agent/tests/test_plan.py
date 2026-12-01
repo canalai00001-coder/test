@@ -130,6 +130,7 @@ class TestSchedule(unittest.TestCase):
             self.addCleanup(p.stop)
         FakeUploader.calls, FakeUploader.ok, FakeUploader.total_value = [], True, 100
         FakeUploader.branches, FakeUploader.infos = [{"code": "B001", "name": "CB株式会社"}], []
+        FakeUploader.last, FakeUploader.in_use, FakeUploader.checked = None, [], []
 
     def cli(self, *argv):
         buf = io.StringIO()
@@ -180,6 +181,42 @@ class TestSchedule(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("上限を超えます", out)  # 知らせるだけ
         self.assertEqual(len(FakeUploader.calls), 1)
+
+    # ---- 募集番号（手作業から移ってきた会社。2026-12-01 の Bowery から）
+
+    def test_finds_last_number_when_blank(self):
+        self.book.ws.table[1] = prow()  # 募集番号の先頭が空・前回の続きも覚えていない
+        FakeUploader.last = ("CB93208", "CB")
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ヒトマネの最後の募集番号は CB93208 でした。続きの CB93209 から振ります", out)
+        self.assertIn(b"CB93209", FakeUploader.calls[0][0])
+        self.assertEqual(FakeUploader.checked, [["CB93209", "CB93210"]])  # 入れる前に空いているか確かめた
+        self.assertEqual(plan.entry_numbers(), {"canal benefits株式会社": "CB93211"})
+
+    def test_last_number_not_found(self):
+        self.book.ws.table[1] = prow()
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 1)
+        self.assertIn("最後の募集番号を見つけられませんでした", out)
+        self.assertEqual(FakeUploader.calls, [])
+
+    def test_remembered_number_is_used_without_search(self):
+        plan.remember_number("canal benefits株式会社", "CB499")
+        self.book.ws.table[1] = prow()
+        FakeUploader.last = ("CB9", "CB")  # 探さない
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("最後の募集番号", out)
+        self.assertIn(b"CB500", FakeUploader.calls[0][0])
+
+    def test_stops_when_numbers_are_taken(self):
+        FakeUploader.in_use = ["CB1"]
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 2)
+        self.assertIn("募集番号 CB1 がヒトマネにもうあります", out)
+        self.assertEqual(FakeUploader.calls, [])
+        self.assertTrue(self.book.ws.cells[(2, RES)].startswith("❌入稿しません"))
 
     def test_ng_is_not_uploaded(self):
         self.book.ws.table[1] = prow(prefix="CB1", category="9検査")  # 職種名の無いカテゴリー

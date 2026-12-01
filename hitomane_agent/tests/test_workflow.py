@@ -20,6 +20,9 @@ class FakeUploader:
     total_value = 100
     branches = [{"code": "B001", "name": "テスト株式会社"}]
     infos = []
+    last = None      # last_code() の答え（(最後の募集番号, 文字の部分) か None）
+    in_use = []      # codes_in_use() の答え（ヒトマネにもうある募集番号）
+    checked = []     # codes_in_use() に渡された募集番号
 
     def __init__(self, info, opts, out_dir, headed=False, log=print):
         FakeUploader.infos.append(info)
@@ -29,6 +32,13 @@ class FakeUploader:
 
     def account(self):
         return {"total": FakeUploader.total_value, "branches": FakeUploader.branches}
+
+    def last_code(self, stem=None):
+        return FakeUploader.last
+
+    def codes_in_use(self, codes):
+        FakeUploader.checked.append(list(codes))
+        return list(FakeUploader.in_use)
 
     def upload(self, files, old_format=False, register_work=True):
         FakeUploader.calls.append([Path(f).read_bytes() for f in files])

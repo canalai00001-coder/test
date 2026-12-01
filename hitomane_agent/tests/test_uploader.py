@@ -141,6 +141,26 @@ class TestUploader(unittest.TestCase):
         self.assertTrue(r.ok, r.message)
         self.assertEqual([(bool(i.get("work")), i["old"]) for i in self.st.imports], [(True, False), (False, True)])
 
+    # ---- 募集番号（numbering.py。ヒトマネの募集番号の検索は前方一致）
+
+    def uploader(self):
+        return HitomaneUploader(self.info, OPTS, self.out, log=lambda *a: None)
+
+    def test_last_code(self):
+        self.st.codes = ["Bow1", "Bow19234"] + [f"Bow{i}" for i in range(2, 2649) if i != 1923] + ["Bow1923"]
+        self.assertEqual(self.uploader().last_code(), ("Bow2648", "Bow"))
+        self.assertEqual(self.st.searches[-1], "")  # 終わったら検索の条件を空に戻す
+
+    def test_last_code_none(self):
+        self.st.codes = []
+        self.assertIsNone(self.uploader().last_code())
+
+    def test_codes_in_use(self):
+        self.st.codes = [f"Bow{i}" for i in range(1, 300)]
+        up = self.uploader()
+        self.assertEqual(up.codes_in_use([f"Bow{i}" for i in range(300, 500)]), [])
+        self.assertEqual(up.codes_in_use([f"Bow{i}" for i in range(250, 450)]), ["Bow250"])
+
     def test_password_not_written(self):
         self.up()
         for f in self.out.rglob("*"):
