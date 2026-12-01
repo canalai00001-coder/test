@@ -332,7 +332,7 @@ def _find_last_code(info, settings, headed=False) -> str | None:
     from .uploader import HitomaneUploader
 
     company = info.get("company", "")
-    print(f"{company}：「募集番号の先頭」が空で、前回の続きも覚えていないため、ヒトマネで最後の募集番号を探しています…（1〜2分）")
+    print(f"{company}：「募集番号の先頭」が空で、前回の続きも覚えていないため、ヒトマネで最後の募集番号を探しています…（数分〜10分ほど）")
     up = HitomaneUploader(info, settings["hitomane"], config.OUTPUT_DIR / "募集番号の確認", headed=headed)
     found = up.last_code()
     if found is None:

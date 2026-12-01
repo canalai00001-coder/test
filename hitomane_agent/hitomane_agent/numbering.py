@@ -4,10 +4,11 @@
 ヒトマネの募集管理を募集番号で検索して最後の番号を探し、その続きから振る。
 
 ヒトマネの募集番号の検索は前方一致（2026-12-01 に Bowery で確認：「Bow2864」→ Bow2864・Bow28640〜Bow28648 の10件）。
-番号が 1 から切れ目なく続いている前提で、
   1. 桁数：Bow1, Bow10, Bow100 … と検索して、何かある最後の桁数を決める
   2. その桁数の中で、「検索して何かある」最大の数を二分探索で探す
-で最後の番号を出す。検索は1回 4秒ほど、20回前後。
+  3. 取り下げで途中が抜けていると 2 は抜けの手前で止まる（2026-12-01 の GritMate で Grit125482 になった）ので、
+     その先にまだ番号が無いか、上の桁から件数を見て確かめる
+で最後の番号を出す。検索は1回 2〜4秒、30〜60回。
 
 上書きの確認：これから使う番号の最初・最後と100件おきを検索し、同じ番号が1件でもあれば止める
 （同じ募集番号で取り込むと、既存の原稿が上書きされるため）。
@@ -30,8 +31,11 @@ def split(code: str) -> tuple[str, str]:
     return m.group(1), m.group(2)
 
 
-def find_last(stem: str, exists) -> int | None:
-    """exists(検索語) が「その語で始まる募集番号がある」を返すとき、stem のあとの数の最大を返す（無ければ None）。"""
+def find_last(stem: str, count) -> int | None:
+    """count(検索語) が「その語で始まる募集番号の件数」を返すとき、stem のあとの数の最大を返す（無ければ None）。"""
+    def exists(w):
+        return count(w) > 0
+
     if not exists(stem + "1") and not any(exists(stem + str(d)) for d in range(2, 10)):
         return None
     width = 1
@@ -43,13 +47,38 @@ def find_last(stem: str, exists) -> int | None:
             if exists(stem + str(d)):
                 return d
         return None
-    while lo < hi:  # exists(stem + n) が true の最大の n（lo は常に true）
+    while lo < hi:  # まず二分探索（番号が切れ目なく続いていれば、これが最後）
         mid = (lo + hi + 1) // 2
         if exists(stem + str(mid)):
             lo = mid
         else:
             hi = mid - 1
-    return lo
+
+    # 取り下げで途中が抜けていると二分探索は抜けの手前で止まるので、その先にまだ無いか確かめる。
+    # 上の桁から、その桁数の番号がある いちばん大きい数字を選んでいく。
+    # 前方一致なので「Bow9」には4桁の Bow9・Bow90〜Bow9999 も入る。桁の少ない番号が全部そろっている会社
+    # （Bow9999 がある）は、その分を件数から引いて、5桁の番号があるかを見る。
+    short_all = width > 1 and exists(stem + "9" * (width - 1))
+
+    def has_full(p: str) -> bool:
+        shorter = (10 ** (width - len(p)) - 1) // 9 if short_all else 0
+        return count(stem + p) > shorter
+
+    def descend(p: str) -> str | None:
+        if len(p) == width:
+            return p
+        for d in range(9, -1, -1):
+            q = p + str(d)
+            if q == "0" or int(q + "9" * (width - len(q))) <= lo:
+                break  # ここから下の数字は、二分探索で見つけた番号より大きくならない
+            if has_full(q):
+                got = descend(q)
+                if got is not None:
+                    return got
+        return None
+
+    got = descend("")
+    return int(got) if got is not None else lo
 
 
 def cover(a: int, b: int) -> list[str]:

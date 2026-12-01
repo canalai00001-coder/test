@@ -141,7 +141,7 @@ class HitomaneUploader:
                     if not stems:
                         return None
                     stem = max(stems, key=stems.get)
-                last = numbering.find_last(stem, lambda w: self._search(page, w)[0] > 0)
+                last = numbering.find_last(stem, lambda w: self._search(page, w)[0])
                 return (f"{stem}{last}", stem) if last is not None else None
             finally:
                 self._clear_search(page)

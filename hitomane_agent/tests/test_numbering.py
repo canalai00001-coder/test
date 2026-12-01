@@ -8,15 +8,15 @@ def prefix_search(codes):
     """ヒトマネと同じ前方一致の検索。呼んだ検索語を覚える。"""
     calls = []
 
-    def exists(word):
+    def count(word):
         calls.append(word)
-        return any(c.startswith(word) for c in codes)
+        return sum(c.startswith(word) for c in codes)
 
     def search(word):
         calls.append(word)
         hit = [c for c in codes if c.startswith(word)]
         return len(hit), (hit if len(hit) <= n.READ_LIMIT else None)
-    return exists, search, calls
+    return count, search, calls
 
 
 class TestFindLast(unittest.TestCase):
@@ -25,7 +25,25 @@ class TestFindLast(unittest.TestCase):
         codes = [f"Bow{i}" for i in range(1, 28649)]
         exists, _, calls = prefix_search(codes)
         self.assertEqual(n.find_last("Bow", exists), 28648)
-        self.assertLess(len(calls), 30)  # 検索は数十回まで
+        self.assertLess(len(calls), 70)  # 検索は数十回まで
+
+    def test_gap_in_the_middle(self):
+        # 2026-12-01 の GritMate：Grit125483〜 の一部が取り下げで抜けているが、最後は Grit149916
+        codes = [f"Grit{i}" for i in range(100000, 125483)] + [f"Grit{i}" for i in range(140000, 149917)]
+        exists, _, _ = prefix_search(codes)
+        self.assertEqual(n.find_last("Grit", exists), 149916)
+
+    def test_gap_with_short_codes(self):
+        # 1 から振っている会社で途中が抜け、最後のまとまりが1件だけ（Bow36600）
+        codes = [f"Bow{i}" for i in range(1, 30000)] + ["Bow36600"]
+        count, _, calls = prefix_search(codes)
+        self.assertEqual(n.find_last("Bow", count), 36600)
+        self.assertLess(len(calls), 90)
+
+    def test_dead_end_goes_back(self):
+        # 上の桁だけ見ると「Bow9」が一番大きいが、5桁は Bow3xxxx まで
+        exists, _, _ = prefix_search([f"Bow{i}" for i in range(1, 36649)])
+        self.assertEqual(n.find_last("Bow", exists), 36648)
 
     def test_other_stems_are_ignored(self):
         codes = [f"Grit{i}" for i in range(100000, 149917)] + ["GritTest001", "GritTest014"]
