@@ -44,6 +44,11 @@ class FakeWs:
         r.extend([""] * (col - len(r)))
         r[col - 1] = value
 
+    def batch_update(self, data):  # plan.write_results（「実行中」の印をまとめて書く）
+        from gspread.utils import a1_to_rowcol
+        for d in data:
+            self.update_cell(*a1_to_rowcol(d["range"]), d["values"][0][0])
+
 
 class FakeBook:
     def __init__(self, table):

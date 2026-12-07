@@ -87,6 +87,21 @@ class Spreadsheet:
             ws.update([["実行結果"]], rowcol_to_a1(1, col), value_input_option="RAW")
         ws.update([[text]], rowcol_to_a1(row, col), value_input_option="RAW")
 
+    def write_plan_results(self, rows: list[int], text: str, sheet: str | None = None) -> None:
+        """rows の「実行結果」に同じ text をまとめて1回で書く（run_lock の「実行中」の印。読み込みは見出しの1回だけ）。"""
+        from gspread.utils import rowcol_to_a1
+
+        if not rows:
+            return
+        ws = self.book.worksheet(sheet or self.settings["plan_sheet"])
+        head = [h.strip() for h in ws.row_values(1)]
+        if "実行結果" not in head:
+            for r in rows:
+                self.write_plan_result(r, text, sheet=sheet)
+            return
+        col = head.index("実行結果") + 1
+        ws.batch_update([{"range": rowcol_to_a1(r, col), "values": [[text]]} for r in rows], value_input_option="RAW")
+
     def append_config_row(self, values: list) -> int:
         """実行設定の最後の予約行の下に1行足し、その行番号を返す。"""
         from .schedule import CONFIG_DATA_START_ROW

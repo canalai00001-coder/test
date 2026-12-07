@@ -428,9 +428,37 @@ def _col(n: int) -> str:
     return s
 
 
+def _retry(fn, tries: int = 4, wait: float = 30.0):
+    """Google の読み書きの回数上限（429）に当たったら、少し待ってやり直す。"""
+    import time
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception as e:
+            if "429" not in str(e) or i == tries - 1:
+                raise
+            print(f"（スプレッドシートの読み書きが多すぎると言われたので、{wait:.0f}秒待ってやり直します）")
+            time.sleep(wait)
+
+
+def write_results(book, rows: list[int], text: str) -> None:
+    """入稿予定表の rows の「実行結果」列に、同じ text をまとめて1回で書く（読み込みは見出しの1回だけ）。"""
+    from gspread.utils import rowcol_to_a1
+
+    def go():
+        ws = book.worksheet(SHEET)
+        head = [header_name(h) for h in ws.row_values(1)]
+        if "実行結果" in head and rows:
+            col = head.index("実行結果") + 1
+            ws.batch_update([{"range": rowcol_to_a1(r, col), "values": [[text]]} for r in rows])
+    _retry(go)
+
+
 def write_result(book, row: int, text: str) -> None:
     """入稿予定表の「実行結果」列に書く。"""
-    ws = book.worksheet(SHEET)
-    head = [header_name(h) for h in ws.row_values(1)]
-    if "実行結果" in head:
-        ws.update_cell(row, head.index("実行結果") + 1, text)
+    def go():
+        ws = book.worksheet(SHEET)
+        head = [header_name(h) for h in ws.row_values(1)]
+        if "実行結果" in head:
+            ws.update_cell(row, head.index("実行結果") + 1, text)
+    _retry(go)

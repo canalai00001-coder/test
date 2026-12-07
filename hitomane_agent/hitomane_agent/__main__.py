@@ -271,7 +271,12 @@ def cmd_schedule(args) -> int:
         if not args.dry_run:
             _release(ai, targets, str(e))
         return 1
-    results = _generate_plan(targets, gen_targets, base, settings, today)
+    try:
+        results = _generate_plan(targets, gen_targets, base, settings, today)
+    except Exception as e:
+        if not args.dry_run:  # 「実行中」の印を残したまま止まらないように
+            _release(ai, targets, f"原稿を作る途中で止まりました：{e}")
+        raise
     failed = 0
     for p in targets:
         print(f"\n=== 入稿予定表 {p.row}行目 ===")
@@ -341,15 +346,18 @@ class _PlanBook:
         from . import plan
         plan.write_result(self.ai, row, text)
 
+    def write_plan_results(self, rows, text, sheet=None):
+        from . import plan
+        plan.write_results(self.ai, rows, text)
+
 
 def _release(ai, targets, why: str) -> None:
     """「実行中」の印を書いたあと、作る前に止まったとき、印を失敗の結果で上書きして外す。"""
     from . import plan
-    for p in targets:
-        try:
-            plan.write_result(ai, p.row, f"❌作れませんでした（{datetime.now():%m/%d %H:%M}）：{why}")
-        except Exception as e:
-            print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
+    try:
+        plan.write_results(ai, [p.row for p in targets], f"❌作れませんでした（{datetime.now():%m/%d %H:%M}）：{why}")
+    except Exception as e:
+        print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
 
 
 def _need_numbers(plans, numbers: dict) -> list[str]:

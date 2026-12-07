@@ -69,5 +69,17 @@ class TestRunLock(unittest.TestCase):
         self.assertIn("このPCのほかの実行", run_lock.claim(b, [3], S, now=NOW, wait=0))
 
 
+class TestBatchWrite(unittest.TestCase):
+    def test_book_with_batch_writes_once(self):
+        # 2026-12-07 ヒトマネで、40行に1行ずつ印を書いて Google の読み込み上限（429）に当たったため
+        b = Book({})
+        got = []
+        b.write_plan_results = lambda rows, text, sheet=None: got.append(list(rows)) or [
+            b.table[r - 1].__setitem__(2, text) for r in rows]
+        self.assertEqual(run_lock.claim(b, [3, 4, 5], S, now=NOW, wait=0), "")
+        self.assertEqual(got, [[3, 4, 5]])
+        self.assertEqual(b.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

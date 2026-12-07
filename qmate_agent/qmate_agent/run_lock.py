@@ -63,6 +63,19 @@ def busy(text: str, me: str, now: datetime, force: bool = False, stale_hours: fl
     return ""
 
 
+def _write(book, rows: list[int], text: str, sheet: str | None = None) -> None:
+    """rows の実行結果に text を書く。book に write_plan_results があれば1回でまとめて書く。
+    （1行ずつだとそのたびに見出しを読み直し、40行で Google の「1分に60回まで」の読み込み上限を超えて止まった。2026-12-07）"""
+    if not rows:
+        return
+    many = getattr(book, "write_plan_results", None)
+    if many:
+        many(rows, text, sheet=sheet) if sheet else many(rows, text)
+        return
+    for r in rows:
+        book.write_plan_result(r, text, sheet=sheet) if sheet else book.write_plan_result(r, text)
+
+
 def claim(book, rows: list[int], settings: dict, sheet: str | None = None, force: bool = False,
           now: datetime | None = None, wait: float = 2.0) -> str:
     """rows の行を実行してよいか確かめ、よければ「実行中」の印を書いて "" を返す。だめなら理由を返す。
@@ -78,16 +91,14 @@ def claim(book, rows: list[int], settings: dict, sheet: str | None = None, force
             return why
     tag = secrets.token_hex(3)
     mark = f"実行中（{me}・{now:%m/%d %H:%M}〜）#{tag}"
-    for r in rows:
-        book.write_plan_result(r, mark, sheet=sheet) if sheet else book.write_plan_result(r, mark)
+    _write(book, rows, mark, sheet)
     if wait:
         time.sleep(wait)
     results = _results(book, sheet)
     lost = [r for r in rows if results.get(r, "") != mark]
     if lost:
-        for r in rows:  # まとめて実行する行の一部だけ取れたときは、自分の印を消して譲る
-            if results.get(r, "") == mark:
-                book.write_plan_result(r, "", sheet=sheet) if sheet else book.write_plan_result(r, "")
+        # まとめて実行する行の一部だけ取れたときは、自分の印を消して譲る
+        _write(book, [r for r in rows if results.get(r, "") == mark], "", sheet)
         return f"ほかのPCが同時に実行を始めました（{results.get(lost[0], '')[:40]}）"
     return ""
 
@@ -111,8 +122,7 @@ def claim_many(book, rows: list[int], settings: dict, sheet: str | None = None, 
     if not free:
         return [], skipped
     mark = f"実行中（{me}・{now:%m/%d %H:%M}〜）#{secrets.token_hex(3)}"
-    for r in free:
-        book.write_plan_result(r, mark, sheet=sheet) if sheet else book.write_plan_result(r, mark)
+    _write(book, free, mark, sheet)
     if wait:
         time.sleep(wait)
     results = _results(book, sheet)
