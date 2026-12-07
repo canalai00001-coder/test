@@ -252,11 +252,7 @@ class HitomaneUploader:
             page.goto(site.url(self.info, "csv_import_queues"))
             page.wait_for_load_state("networkidle")
             before = site.top_key(page)
-            page.goto(site.url(self.info, "m_work_managements"))
-            page.wait_for_load_state("networkidle")
-            site.hide_notice(page)
-            page.locator("a[onclick*='m_work_managements/subwindow']").first.click()
-            frame = self._work_dialog(page)
+            frame = self._open_work_dialog(page)
             frame.locator("#file_csv").set_input_files(str(work))
             messages = []
 
@@ -281,6 +277,21 @@ class HitomaneUploader:
             self.log(f"× {work.name}：{r.message}")
             r.message = "お仕事番号の登録で止まりました（原稿は取り込んでいません）：" + r.message
         return r
+
+    def _open_work_dialog(self, page: Page):
+        """お仕事情報管理を開いて「ファイル取込予約」を押し、取込ダイアログを返す。
+        押しても窓が開かないことがあった（2026-12-07 Y Gift。次の行では開いた）ので、開かなければ画面を開き直して1回だけ押し直す。"""
+        for attempt in range(2):
+            page.goto(site.url(self.info, "m_work_managements"))
+            page.wait_for_load_state("networkidle")
+            site.hide_notice(page)
+            page.locator("a[onclick*='m_work_managements/subwindow']").first.click()
+            try:
+                return self._work_dialog(page)
+            except RuntimeError:
+                if attempt:
+                    raise
+                self.log("お仕事情報管理の取込ダイアログが開かなかったので、開き直します")
 
     def _work_dialog(self, page: Page):
         """お仕事情報管理の取込ダイアログ（iframe。form[name=csvimport] の送り先が m_work_managements のもの）。"""
