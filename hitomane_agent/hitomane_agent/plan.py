@@ -10,7 +10,8 @@
   旧FMT は管理画面の「旧原稿形式CSV取込」から入稿する。
 - 募集番号の先頭が空欄なら、その会社にツールで前回入稿した続きの番号を使う（state/entry_numbers.json）。
   初めての会社は入れてもらう。
-- 入稿した原稿の職種名・仕事内容は、このパソコンの記録（state/usage_local.json）に残し、次に作るときに使用履歴と合わせて
+- 入稿した原稿の職種名・仕事内容は、共有の「ツール使用履歴」シート（shared_usage。ほかのPCの分も入る）と
+  このパソコンの記録（state/usage_local.json）に残し、次に作るときに使用履歴と合わせて
   避ける。土台の使用履歴シートには書かない（GAS から切り替えるときに書く）。
 - 取り下げは予定表では行わない（取り下げは担当者が条件と件数を確かめてから行う決まりのため）。
 """
@@ -210,11 +211,21 @@ def record_usage(meta: dict) -> None:
     if meta.get("loc_records"):  # 施策：会社×勤務地×職種名
         data.setdefault("locations", []).extend(meta["loc_records"])
     _save("usage_local.json", data)
+    # ほかのPCも避けられるよう、共有の「ツール使用履歴」シートにも足す（書けなければ次に送る）
+    from . import shared_usage
+    added = {"titles": [], "contents": [], "locations": list(meta.get("loc_records") or [])}
+    for tc in meta.get("title_counts", []):
+        for title, n in tc.items():
+            added["titles"].append([company, category, title, "1", str(n), stamp])
+    for cc in meta.get("content_counts", []):
+        added["contents"].extend([company, category, c] for c in cc)
+    shared_usage.record(added, config.load("settings.json"))
 
 
 def merge_usage(usage: generator.Usage) -> generator.Usage:
-    """土台の使用履歴に、このパソコンでツールが入稿した分を足す（同じ実行の後ろの予約が避けるのと同じ考え方）。"""
-    data = _load("usage_local.json") or {}
+    """土台の使用履歴に、ツールが入稿した分（ほかのPCの分も。shared_usage）を足す（同じ実行の後ろの予約が避けるのと同じ考え方）。"""
+    from . import shared_usage
+    data = shared_usage.load()
     usage.title_rows.extend([list(r) for r in data.get("titles", [])])
     for comp, cat, content in data.get("contents", []):
         usage.content_used.setdefault(f"{comp}||{cat}", set()).add(content)
@@ -222,8 +233,9 @@ def merge_usage(usage: generator.Usage) -> generator.Usage:
 
 
 def merge_shisaku_usage(base):
-    """施策用の土台の使用履歴に、このパソコンでツールが入稿した分を足す。"""
-    return shisaku.remember_local(base, _load("usage_local.json") or {})
+    """施策用の土台の使用履歴に、ツールが入稿した分（ほかのPCの分も。shared_usage）を足す。"""
+    from . import shared_usage
+    return shisaku.remember_local(base, shared_usage.load())
 
 
 def done() -> dict:

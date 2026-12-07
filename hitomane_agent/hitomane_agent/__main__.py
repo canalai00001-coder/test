@@ -515,7 +515,7 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
     from . import generated, plan
     if ok and generated.exists(ms.name):
         meta = generated.meta(ms.name)
-        plan.record_usage(meta)  # 次に作るときに、入稿した職種名・仕事内容を避ける（このパソコンの記録）
+        plan.record_usage(meta)  # 次に作るときに、入稿した職種名・仕事内容を避ける（共有シートとこのパソコンの記録）
         if ms.rows:
             plan.remember_number(meta["company"], ms.rows[-1].get("募集番号", ""))
     if ok:
