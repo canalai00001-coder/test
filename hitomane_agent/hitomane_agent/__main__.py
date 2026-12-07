@@ -18,6 +18,7 @@
 """
 import argparse
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -277,42 +278,130 @@ def cmd_schedule(args) -> int:
         if not args.dry_run:  # 「実行中」の印を残したまま止まらないように
             _release(ai, targets, f"原稿を作る途中で止まりました：{e}")
         raise
-    failed = 0
-    for p in targets:
+
+    def one_row(p) -> bool:
         print(f"\n=== 入稿予定表 {p.row}行目 ===")
         r = results.get(p.row)
         if r is None or r.error or not r.rows:
             text = f"作れませんでした：{r.error if r else '前の行のエラーで止まりました'}"
             ok = False
         else:
-            name = generated.save(r, {"source": "入稿予定表", "plan_row": p.row})
-            fixed = generated.meta(name).get("replaced")
-            if fixed:
-                print(f"書けない記号を置き換えました：{charfix.summary(fixed)}")
-            ms = generated.load(name)
-            res = workflow.check(ms, rules)
+            with _STATE_LOCK:
+                name = generated.save(r, {"source": "入稿予定表", "plan_row": p.row})
+                fixed = generated.meta(name).get("replaced")
+                if fixed:
+                    print(f"書けない記号を置き換えました：{charfix.summary(fixed)}")
+                ms = generated.load(name)
+                res = workflow.check(ms, rules)
             print(f"{name}：原稿 {len(ms.rows)}件、チェック {res['status']}（{res['report']}）")
             if res["status"] == "NG":
                 text, ok = f"チェックが NG のため入稿しません（{datetime.now():%m/%d %H:%M}）{name}", False
             elif args.dry_run:
                 text, ok = f"テスト済み（{datetime.now():%m/%d %H:%M}）{len(ms.rows)}件・チェック {res['status']} {name}", True
             else:
-                paths = workflow.write_csvs(ms, settings, rules)
-                code, text = _import(ms, infos[p.company], paths, settings, rules, args.headed, stop_over_limit=True,
-                                     check_codes=True)
+                try:
+                    with _STATE_LOCK:
+                        paths = workflow.write_csvs(ms, settings, rules)
+                    code, text = _import(ms, infos[p.company], paths, settings, rules, args.headed,
+                                         stop_over_limit=True, check_codes=True)
+                except Exception as e:  # 同時に動いているほかの会社は止めない
+                    code, text = 2, f"入稿の途中でエラーになりました（{datetime.now():%m/%d %H:%M}）：{e}"
                 ok = code == 0
                 if ok:
                     text += f" {name}"
-                    plan.mark_done(p, text)
+                    with _STATE_LOCK:
+                        plan.mark_done(p, text)
         print(text)
-        failed += 0 if ok else 1
         if not args.dry_run:
-            try:
-                plan.write_result(ai, p.row, ("" if ok else "❌") + text)
-            except Exception as e:
-                print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
+            with _STATE_LOCK:
+                try:
+                    plan.write_result(ai, p.row, ("" if ok else "❌") + text)
+                except Exception as e:
+                    print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
+        return ok
+
+    failed = _run_by_company(targets, one_row, _parallel(args, settings))
     print(f"\n{len(targets)}件中 {len(targets) - failed}件 {'テストできました' if args.dry_run else '入稿しました'}")
     return 0 if not failed else 2
+
+
+# 会社ごとに同時に入稿するとき、state のファイル・予定表への書き込みは1つずつ行う
+_STATE_LOCK = threading.RLock()
+
+
+def _parallel(args, settings) -> int:
+    """同時に入稿する会社の数（--parallel、無ければ settings.json の hitomane.parallel、無ければ 4）。"""
+    n = getattr(args, "parallel", None) or settings.get("hitomane", {}).get("parallel", 4)
+    try:
+        return max(1, int(n))
+    except (TypeError, ValueError):
+        return 1
+
+
+class _PrefixedOut:
+    """スレッドごとに、表示の行の頭に [会社名] を付ける（同時に動かすとき、どの会社の表示か分かるように）。"""
+
+    def __init__(self, out):
+        self.out, self.local, self.lock = out, threading.local(), threading.Lock()
+
+    def set(self, prefix: str) -> None:
+        self.local.prefix, self.local.buf = prefix, ""
+
+    def write(self, text: str) -> int:
+        prefix = getattr(self.local, "prefix", "")
+        if not prefix:
+            with self.lock:
+                return self.out.write(text)
+        self.local.buf += text
+        *lines, self.local.buf = self.local.buf.split("\n")
+        if lines:
+            with self.lock:
+                self.out.write("".join(f"{prefix}{ln}\n" if ln.strip() else "\n" for ln in lines))
+                self.out.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        with self.lock:
+            self.out.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def _run_by_company(targets, one_row, parallel: int) -> int:
+    """行を実行して、うまくいかなかった行の数を返す。会社が違えば同時に（parallel 社まで）、同じ会社は上の行から順に。
+
+    ヒトマネは会社ごとに管理画面が別で、同じログインIDで何社に同時にログインしても切れない（2026-12-07 に3社で確認）。
+    取り込みは1行に15〜20分かかり、待っている時間が長いので、会社をまたいで同時に動かすと全体が短くなる。"""
+    groups: dict[str, list] = {}
+    for p in targets:
+        groups.setdefault(p.company, []).append(p)
+    workers = max(1, min(parallel, len(groups)))
+    if workers == 1:
+        return sum(0 if one_row(p) else 1 for p in targets)
+
+    print(f"\n{len(groups)}社を、{workers}社ずつ同時に入稿します（表示は先頭の [会社名] で見分けてください）", flush=True)
+    out = _PrefixedOut(sys.stdout)
+
+    def one_company(company: str, rows: list) -> int:
+        out.set(f"[{company}] ")
+        failed = 0
+        for p in rows:
+            try:
+                failed += 0 if one_row(p) else 1
+            except Exception as e:
+                print(f"{p.row}行目でエラーになりました：{e}")
+                failed += 1
+        out.flush()
+        return failed
+
+    from concurrent.futures import ThreadPoolExecutor
+    old, sys.stdout = sys.stdout, out
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            return sum(ex.map(lambda item: one_company(*item), groups.items()))
+    finally:
+        sys.stdout = old
 
 
 def _codes_problem(up, ms) -> str | None:
@@ -496,7 +585,8 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
     key = accounts.account_key(info)
     up = HitomaneUploader(info, settings["hitomane"], config.OUTPUT_DIR / ms.name, headed=headed)
     acct = up.account()
-    workflow.save_total(key, acct["total"], info.get("company", ""))
+    with _STATE_LOCK:
+        workflow.save_total(key, acct["total"], info.get("company", ""))
     stop = workflow.branch_problem(ms, acct["branches"], info.get("company", ""))
     stop_over_limit = stop_over_limit and rules.get("stop_over_limit", True)  # 上限は絶対ではない（担当者 2026-11-24）。rules で切れる
     if not stop and stop_over_limit and acct["total"] is not None and acct["total"] + len(ms.rows) > rules["total_limit"]:
@@ -512,7 +602,8 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
         print("中止しました")
         return 1, "中止しました"
     results = up.upload(paths, old_format=ms.is_old_format)
-    workflow.record_upload(ms, results, key, info.get("company", ""))
+    with _STATE_LOCK:
+        workflow.record_upload(ms, results, key, info.get("company", ""))
     ok = bool(results) and all(r.ok for r in results) and len(results) == len(paths)
     for r in results:
         print(f"{'成功' if r.ok else '失敗'}: {r.file} {r.message}\n  {r.row_text}\n  画面: {r.screenshot}")
@@ -522,10 +613,11 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
     drive_backup.backup([p for p, r in zip(paths, results) if r.ok], settings)  # 取り込めたファイルだけ。失敗しても入稿は止めない
     from . import generated, plan
     if ok and generated.exists(ms.name):
-        meta = generated.meta(ms.name)
-        plan.record_usage(meta)  # 次に作るときに、入稿した職種名・仕事内容を避ける（共有シートとこのパソコンの記録）
-        if ms.rows:
-            plan.remember_number(meta["company"], ms.rows[-1].get("募集番号", ""))
+        with _STATE_LOCK:
+            meta = generated.meta(ms.name)
+            plan.record_usage(meta)  # 次に作るときに、入稿した職種名・仕事内容を避ける（共有シートとこのパソコンの記録）
+            if ms.rows:
+                plan.remember_number(meta["company"], ms.rows[-1].get("募集番号", ""))
     if ok:
         return 0, f"入稿済み（{datetime.now():%m/%d %H:%M}）{len(ms.rows)}件 → {accounts.label(info)}"
     return 2, f"入稿が途中で止まりました（{datetime.now():%m/%d %H:%M}）取込ファイル一覧を確かめてください"
@@ -707,6 +799,7 @@ def main(argv=None) -> int:
     s.add_argument("--force", action="store_true", help="実行済みの行もやり直す")
     s.add_argument("--yes", action="store_true", help="確認を聞かずに入稿する")
     s.add_argument("--headed", action="store_true", help="ブラウザを表示して動かす")
+    s.add_argument("--parallel", type=int, help="同時に入稿する会社の数（省略時は settings.json の hitomane.parallel、無ければ 4。1 なら1行ずつ）")
     s.set_defaults(func=cmd_schedule)
 
     s = sub.add_parser("compare", help="GAS で作った原稿とツールで作った原稿を列ごとに見比べる")
