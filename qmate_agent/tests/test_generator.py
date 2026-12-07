@@ -318,6 +318,33 @@ class TestCompanyOnlySheetsAreSkipped(unittest.TestCase):
                                    lambda: (_ for _ in ()).throw(AssertionError("会社専用のシートは読まない")))]
         b = g.load_bank(sheets, {"クルマ"})
         self.assertEqual(b.parts["休日休暇"], ["休日1", "休日2"])
+        b = g.load_bank(sheets, {"クルマ"}, company="AspiRove株式会社")  # ほかの会社のときも読まない
+        self.assertEqual(b.parts["休日休暇"], ["休日1", "休日2"])
+
+    def ark_sheets(self):
+        ark = [["", "キャッチコピー", "応募資格・条件|必須", "選考フロー", "待遇・福利厚生\n(正社員)", "休日休暇"],
+               ["", "", "＜2000＞\n4000文字までOK", "", "", ""],
+               ["1", "ArKキャッチ", "ArK資格", "", "ArK待遇", "休日1"]]
+        return base_sheets() + [("【ArK_製造】応募資格・勤務時間・休日・キャッチコピー・待遇", lambda: ark)]
+
+    def test_company_sheet_replaces_common_parts_for_that_company(self):
+        b = g.load_bank(self.ark_sheets(), {"クルマ"}, company="ArK株式会社")
+        self.assertEqual(b.parts["キャッチコピー"], ["ArKキャッチ"])
+        self.assertEqual(b.parts["応募資格・条件|必須"], ["ArK資格"])
+        self.assertEqual(b.parts["待遇・福利厚生\n(正社員)"], ["ArK待遇"])
+        self.assertEqual(b.parts["選考フロー"], ["フロー1", "フロー2"])  # 専用シートで空の見出しは共通のまま
+        self.assertEqual(b.parts["勤務時間|必須\n夜勤あり"], ["夜勤あり1", "夜勤あり2"])
+        self.assertEqual(b.company_sheets, ["【ArK_製造】応募資格・勤務時間・休日・キャッチコピー・待遇"])
+
+    def test_company_sheet_is_used_in_generated_rows(self):
+        b = g.load_bank(self.ark_sheets(), {"クルマ"}, company="ArK株式会社")
+        b.companies["ArK株式会社"] = dict(b.companies["AspiRove株式会社"], 会社名="ArK株式会社")
+        gen = g.Generator(b, [], rng=random.Random(1), now=NOW)
+        res = gen.generate(g.Request(category="1クルマ", company="ArK株式会社", count=2, night="夜勤あり",
+                                     salary_pattern="基本"))
+        for row in res.rows:
+            self.assertEqual(row["キャッチコピー"], "ArKキャッチ")
+            self.assertEqual(row["応募資格・条件|必須"], "ArK資格")
 
 
 class TestReuseWhenAllTitlesUsed(unittest.TestCase):

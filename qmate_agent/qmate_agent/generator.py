@@ -42,8 +42,10 @@ USAGE_SHEET = "アカウント×職種名_使用履歴"
 SKIP_EXACT = {"マニュアル", "スタンバイタイトル", "実行設定", USAGE_SHEET, "_プルダウン用リスト（自動生成・編集不要）",
               "検品シート", "入稿予定表", "取り下げ予定表", "AIチェック結果",
               "Q-mateログイン情報"}
-# 「【ArK_製造】応募資格・…」のような会社専用のシートは、まだ使わない（使うと、ほかの会社の原稿にも文例が混ざる）
+# 「【ArK_製造】応募資格・…」のような会社専用のシートは、共通の文例としては読まない（ほかの会社の原稿に混ざるため）。
+# その会社の原稿を作るときだけ、共通の応募資格・…シートの代わりに使う（load_bank の company）
 SKIP_PREFIX = ("原稿確認", "出力_", "_tmp_出力_", "_入稿予定表_候補", "【")
+COMPANY_SHEET = re.compile(r"【([^_】]+)")  # 【ArK_製造】… → ArK
 SKIP_CONTAINS = ("入稿原稿", "原稿検討シート", "記録用", "使用履歴")
 # 入寮用：時給データの「月収例」の表記（入寮用 GAS の MONTHLY_EXAMPLE_LABEL_OPTIONS）
 MONTHLY_EXAMPLE_LABELS = ["【月収例】", "＜月収例＞", "〈月収例〉", "◎月収例◎", "【月収イメージ】", "＜月収イメージ＞", "〈月収イメージ〉",
@@ -98,6 +100,7 @@ class Bank:
     dedup_word: str = ""
     measure2: dict = field(default_factory=lambda: {"fixed1": [], "benefit": [], "fixed2": []})
     paired: dict = field(default_factory=dict)           # {'重め': [{'title','letter','contents'}]}
+    company_sheets: list = field(default_factory=list)   # 使った会社専用のシート（【ArK_製造】… など）
     dorm: bool = False                                   # 入寮用の土台
     standby_titles: list = field(default_factory=list)   # 入寮用：スタンバイタイトルシートのA列（S列のキーワード）
     nyuryo_titles: list = field(default_factory=list)    # 入寮用：入寮タイトルシート（T列の部品）
@@ -204,15 +207,36 @@ def name_role(name: str) -> str | None:
     return None
 
 
-def load_bank(sheets, needed_categories=None, dorm: bool = False) -> Bank:
+def company_sheet_for(name: str, company: str) -> bool:
+    """「【ArK_製造】…」のような会社専用のシートが、この会社（'ArK株式会社' など）のものか。"""
+    m = COMPANY_SHEET.match(name.strip())
+    return bool(m and company and m.group(1).strip() and m.group(1).strip() in company)
+
+
+def load_bank(sheets, needed_categories=None, dorm: bool = False, company: str = "") -> Bank:
     """sheets は [(シート名, 値を返す関数)]。土台 → 本体の順に渡す（テンプレートは後の値が勝つ）。
 
     needed_categories：読み込む仕事内容のカテゴリ（'クルマ' など）。None なら全部。
     dorm：入寮用の土台として読む。
+    company：原稿を作る会社。「【ArK_製造】応募資格・…」のようなその会社専用のシートがあれば、
+             キャッチコピー・応募資格・勤務時間・休日・待遇などは共通のシートの代わりにそちらを使う（GAS と同じ）。
     """
     bank = Bank(dorm=dorm)
     seen_locations = None if dorm else set()  # 入寮用 GAS は勤務地の重複をまとめない
+    company_parts = {}
     for name, get in sheets:
+        if company_sheet_for(name, company):
+            values = get() or []
+            bad = sum(1 for row in values for v in row if is_sheet_error(v))
+            if bad:
+                bank.error_cells[name] = bad
+                values = [["" if is_sheet_error(v) else v for v in row] for row in values]
+            if values and classify(name, values, dorm) == "parts":
+                own = Bank(dorm=dorm)
+                _read_role(own, "parts", values, None)
+                company_parts.update({k: v for k, v in own.parts.items() if v})
+                bank.company_sheets.append(name.strip())
+            continue
         if skip_sheet(name, dorm):
             continue
         role = name_role(name)
@@ -231,6 +255,8 @@ def load_bank(sheets, needed_categories=None, dorm: bool = False) -> Bank:
                 and role.split(":")[1] not in needed_categories:
             continue
         _read_role(bank, role, values, seen_locations)
+    for key, pool in company_parts.items():  # 見出しごとに差し替える（見出しの並びは共通シートのまま）
+        bank.parts[key] = pool
     return bank
 
 
@@ -1078,7 +1104,9 @@ def run(settings: dict, target: dict, req: Request, *, record_usage: bool = True
     # 使用方法・給与設定・メモ用のシートなどが中身で文例のシートと判定され、原稿に混ざるのを防ぐ
     main_sources = [(n, get) for n, get in main.sources() if "テンプレート" in n]
     bank = load_bank(base.sources() + main_sources, {cat} if cat else set(),
-                     dorm=req.commute == "入寮" if dorm is None else dorm)
+                     dorm=req.commute == "入寮" if dorm is None else dorm, company=req.company)
+    for name in bank.company_sheets:
+        log(f"{req.company} 専用の「{name}」を、キャッチコピー・応募資格・待遇などに使います")
     usage = base.usage_rows(USAGE_SHEET)
     gen = Generator(bank, usage, rng=rng)
     result = gen.generate(req, ignore_cooldown=ignore_cooldown)
