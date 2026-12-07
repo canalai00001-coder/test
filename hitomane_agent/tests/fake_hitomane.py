@@ -35,6 +35,7 @@ class State:
         self.import_ready_after = 2  # 取込ファイル一覧で「最新を表示する」を何回押したら終わるか（-1 なら終わらない。1回目は「進行中」）
         self.import_refreshes = 0
         self.import_status = "完了"
+        self.old_only = False  # 新フォーマットに切り替わっていない会社（土・Y Gift）：旧原稿形式CSV取込が無く、ファイルを取込むが旧フォーマット
         # 終わった行の詳細。None なら実物（2026-11-16 に1件取り込んだとき）と同じ「成功: N件 （8秒）」（N は CSV の行数）
         self.import_detail = None
         self.csv = "﻿募集番号,ステータス,開始日,終了日\r\nCB93208,掲載,2026/08/17,2027/08/17\r\n"
@@ -125,6 +126,13 @@ def make_handler(st: State):
             if u.path in ("/m66w/top", "/m66w/menu"):
                 links = ("<a href=/m66w/csv_import_queues>取込ファイル一覧</a>"
                          "<a href=/m66w/csv_export_queues>取出ファイル一覧</a>") if st.reserve_link else ""
+                if st.old_only:  # 実物（2026-12-07 の土・Y Gift）：ファイルを取込む → select（hmgrfrm）。旧原稿形式CSV取込は無い
+                    return self.send(200, "<h2>募集情報を管理する</h2><a href=/m66w/rec_recruitments>募集管理</a>"
+                                          "<a href=/m66w/rec_recruitment_csv_items/select class='hito_subwindow' "
+                                          "onclick=\"var d=document.getElementById('dlg2');"
+                                          "d.innerHTML='<iframe src=/m66w/rec_recruitment_csv_items/select></iframe>';"
+                                          "d.style.display='block';return false;\">ファイルを取込む</a>"
+                                          "<div id=dlg2 style='display:none'></div>" + links)
                 return self.send(200, "<h2>募集情報を管理する</h2><a href=/m66w/rec_recruitments>募集管理</a>"
                                       "<button id=imp onclick=\"document.getElementById('dlg').style.display='block'\">ファイルを取込む</button>"
                                       # 実物は、ダイアログの中身を iframe（select_new_format）で表示する
@@ -138,7 +146,7 @@ def make_handler(st: State):
                                       "d.innerHTML='<iframe src=/m66w/rec_recruitment_migrations/old_import></iframe>';"
                                       "d.style.display='block';return false;\">旧原稿形式CSV取込</a></div>"
                                       "<div id=dlg2 style='display:none'></div>" + links)
-            if u.path == "/m66w/rec_recruitment_migrations/old_import":
+            if u.path in ("/m66w/rec_recruitment_migrations/old_import", "/m66w/rec_recruitment_csv_items/select"):
                 # 実物（2026-11-18 の画面調査）と同じ作り。送り先は complete、format_name は hmgrfrm
                 return self.send(200, "募集情報のファイルを取り込む （旧フォーマット）"
                                       "<form id=rec_form method=post action=/m66w/rec_recruitment_csv_items/complete "

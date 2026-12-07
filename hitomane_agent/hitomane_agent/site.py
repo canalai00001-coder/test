@@ -105,11 +105,18 @@ def open_old_import(page: Page) -> None:
     """トップ（menu）で「旧原稿形式CSV取込」のダイアログを開く。お知らせの窓は既読にしないで隠す。
 
     リンクは折りたたまれた欄の中で画面の外にあるので、マウスでは押せない。画面の上でクリックを起こしてサイトのダイアログを開き、
-    隠したダイアログの枠を見えるように戻す（お知らせと同じ枠を使うため）。"""
+    隠したダイアログの枠を見えるように戻す（お知らせと同じ枠を使うため）。
+
+    土・Y Gift のように新フォーマットに切り替わっていない会社には「旧原稿形式CSV取込」のリンクが無く、ふつうの
+    「ファイルを取込む」（rec_recruitment_csv_items/select。select_new_format ではない）がそのまま旧フォーマット
+    （hmgrfrm）の窓になっている（2026-12-07 に画面で確認）。そのときはそちらを開く。どちらでも、開いた窓が
+    旧フォーマットかは uploader._dialog が format_name で確かめる。"""
     hide_notice(page)
     link = page.locator("a[href*='old_import']")
     if not link.count():
-        raise RuntimeError("「旧原稿形式CSV取込」のリンクが見つかりませんでした")
+        link = page.locator("a[href$='rec_recruitment_csv_items/select']")
+    if not link.count():
+        raise RuntimeError("「旧原稿形式CSV取込」も、旧フォーマットの「ファイルを取込む」も見つかりませんでした")
     link.first.evaluate("a => a.click()")
     page.wait_for_timeout(500)
     page.evaluate("""() => { for (const id of ['colorbox', 'cboxOverlay']) {

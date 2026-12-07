@@ -46,6 +46,13 @@ class TestUploader(unittest.TestCase):
         self.assertFalse(self.up()[0].ok is False)  # 新フォーマットはこれまでどおり
         self.assertFalse(self.st.imports[1]["old"])
 
+    def test_old_format_company_without_old_import_link(self):
+        # 2026-12-07 土・Y Gift：旧原稿形式CSV取込のリンクが無く、「ファイルを取込む」が旧フォーマットの窓
+        self.st.old_only = True
+        r = self.up(old_format=True)[0]
+        self.assertTrue(r.ok, r.message)
+        self.assertTrue(self.st.imports[0]["old"])
+
     def test_unchecks_no_overwrite(self):
         self.st.dup_default = True
         self.assertTrue(self.up()[0].ok)
