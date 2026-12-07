@@ -222,5 +222,17 @@ class TestWorkNumberGuard(unittest.TestCase):
         self.assertEqual(loaded.used, {"3-261124-1-1-5-1-2-a-b-c": "A"})
 
 
+class TestImageRename(unittest.TestCase):
+    def test_tuchi_support_images(self):
+        # 株式会社土の画像マスタは「転職サポート9」の名前（2026-12-07）
+        self.assertEqual(shisaku.rename_image("株式会社土", "転職(9)"), "転職サポート9")
+        self.assertEqual(shisaku.rename_image("株式会社土", "転職(11)"), "転職サポート11")
+        self.assertEqual(shisaku.rename_image("株式会社土", "株式会社土(1)"), "株式会社土(1)")
+
+    def test_other_companies_unchanged(self):
+        self.assertEqual(shisaku.rename_image("合同会社Y Gift", "転職(9)"), "転職(9)")
+        self.assertEqual(shisaku.rename_image("GritMate株式会社", "転職(1)"), "転職(1)")
+
+
 if __name__ == "__main__":
     unittest.main()

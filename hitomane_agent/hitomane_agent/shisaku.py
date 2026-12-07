@@ -32,6 +32,9 @@ TITLE_DATA_START_ROW = 4
 TITLE_MAX_LENGTH = 100
 IMAGE_SUPPORT_COLUMN = "転職サポート"
 IMAGE_COMPANY_PREFIX = "社名入り_"
+# 会社ごとの画像名の読み替え（土台の名前 → その会社の画像マスタでの名前）。株式会社土だけ、転職サポートの画像が
+# 「転職(9)」ではなく「転職サポート9」で登録されていて、700件すべて「画像名2が画像マスタに見つかりません」で弾かれた（2026-12-07）
+IMAGE_RENAME = {"株式会社土": [(r"^転職\((\d+)\)$", r"転職サポート\1")]}
 SALARY_UPPER_RATE = 1.25
 BUNRUI_SHEET_PARTS = {"重労働": "工場系で重労働", "手のひら": "工場系で手のひら",
                       "そこまで重労働ではない": "工場系でそこまで重労働ではない", "倉庫系": "倉庫系"}
@@ -294,6 +297,13 @@ def _common(base: Base, row: dict, title: str, content: str, t: g.Target, compan
         row["受付電話番号"] = company.get("電話応募番号", "") or ""
 
 
+def rename_image(company: str, name: str) -> str:
+    """IMAGE_RENAME に従って、画像名をその会社の画像マスタでの名前に直す。"""
+    for pat, rep in IMAGE_RENAME.get(company, []):
+        name = re.sub(pat, rep, name)
+    return name
+
+
 def build_new_row(base: Base, title: str, content: str, content_category: str, t: g.Target, company: dict,
                   loc: dict, images: list, salary, creation: date, entry_number: str, letter: str, work: dict,
                   keys: dict, rnd: random.Random) -> list:  # hmBuildRowNewFmt_
@@ -452,7 +462,7 @@ def generate_batch(base: Base, t: g.Target, entry_prefix: str, reader, rnd: rand
                  or next((k for k in bank.images_by_category if content_category and content_category in k), None)
                  or next(iter(bank.images_by_category), None))
     images = bank.images_by_category.get(image_key) or []
-    support = bank.images_by_category.get(IMAGE_SUPPORT_COLUMN) or []
+    support = [rename_image(t.company, x) for x in bank.images_by_category.get(IMAGE_SUPPORT_COLUMN) or []]
     if not support:
         raise g.GenerateError(f"土台の「画像」シートに「{IMAGE_SUPPORT_COLUMN}」列が無いか、画像名が入っていません")
     company_key = IMAGE_COMPANY_PREFIX + t.company
