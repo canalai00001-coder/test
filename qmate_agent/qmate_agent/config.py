@@ -38,3 +38,17 @@ def save_local(name: str, change: dict) -> None:
             data = json.load(f)
     with open(local, "w", encoding="utf-8") as f:
         json.dump(_merge(data, change), f, ensure_ascii=False, indent=2)
+
+
+def secret(name: str) -> str:
+    """合言葉などの秘密の値。環境変数（setx で登録）を先に見て、無ければ settings.local.json の secrets を見る
+    （配布用の zip では、各PCで setx しなくてよいように settings.local.json に入れて渡す）。"""
+    import os
+
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    try:
+        return str(load("settings.json").get("secrets", {}).get(name, "")).strip()
+    except Exception:
+        return ""

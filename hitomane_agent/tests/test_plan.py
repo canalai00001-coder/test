@@ -2,6 +2,7 @@
 import io
 import tempfile
 import unittest
+from datetime import datetime
 from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
@@ -39,6 +40,9 @@ class FakeWs:
 
     def update_cell(self, row, col, value):
         self.cells[(row, col)] = value
+        r = self.table[row - 1]  # 読み直したときに見えるように（「実行中」の印を確かめるため）
+        r.extend([""] * (col - len(r)))
+        r[col - 1] = value
 
 
 class FakeBook:
@@ -124,7 +128,8 @@ class TestSchedule(unittest.TestCase):
                    mock.patch("hitomane_agent.uploader.HitomaneUploader", FakeUploader),
                    mock.patch("hitomane_agent.accounts.companies",
                               return_value=[{"company": "canal benefits株式会社", "code": "m66w", "url": "u"}]),
-                   mock.patch("hitomane_agent.accounts.login_info", lambda s, book=None, company=None: info)]
+                   mock.patch("hitomane_agent.accounts.login_info", lambda s, book=None, company=None: info),
+                   mock.patch("hitomane_agent.run_lock.time.sleep")]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -137,6 +142,22 @@ class TestSchedule(unittest.TestCase):
         with redirect_stdout(buf):
             code = cli.main(["schedule", "--date", "2026-11-20", *argv])
         return code, buf.getvalue()
+
+    def test_row_running_on_other_pc_is_skipped(self):
+        col = H.index("実行結果")
+        now = datetime.now()
+        self.book.ws.table[2][col] = f"実行中（PC-B・{now:%m/%d %H:%M}〜）#abc123"
+        code, out = self.cli("--yes")
+        self.assertIn("3行目は飛ばします：PC-B のPCが実行中です", out)
+        self.assertEqual(len(FakeUploader.calls), 1, out)  # 2行目だけ入稿
+        self.assertTrue(self.book.ws.table[2][col].startswith("実行中（PC-B"))
+
+    def test_row_done_on_other_pc_is_skipped(self):
+        col = H.index("実行結果")
+        self.book.ws.table[2][col] = "入稿済み（11/20 09:00）5件 → canal"
+        code, out = self.cli("--yes")
+        self.assertIn("3行目は飛ばします：実行済みです", out)
+        self.assertEqual(len(FakeUploader.calls), 1, out)
 
     def test_dry_run_makes_and_checks_only(self):
         code, out = self.cli("--dry-run")

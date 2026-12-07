@@ -11,6 +11,19 @@ from qmate_agent import __main__ as main
 from qmate_agent import config, status_change, takedown
 from qmate_agent import schedule as sc
 
+
+# ほかのPCとの「実行中」の印（run_lock）は test_run_lock.py で確かめる。ここでは素通りさせる
+_NOLOCK = mock.patch("qmate_agent.run_lock.claim", return_value="")
+
+
+def setUpModule():
+    _NOLOCK.start()
+
+
+def tearDownModule():
+    _NOLOCK.stop()
+
+
 HEADER = ["UID", "更新種別|必須", "ステータス|必須", "職種名|必須", "メモ"]
 
 

@@ -10,6 +10,19 @@ from qmate_agent import __main__ as cli
 from qmate_agent import config
 from qmate_agent import schedule as sc
 
+
+# ほかのPCとの「実行中」の印（run_lock）は test_run_lock.py で確かめる。ここでは素通りさせる
+_NOLOCK = mock.patch("qmate_agent.run_lock.claim", return_value="")
+
+
+def setUpModule():
+    _NOLOCK.start()
+
+
+def tearDownModule():
+    _NOLOCK.stop()
+
+
 RULES = config.load("rules.json")
 TARGETS = config.load("settings.json")["schedule_targets"]
 TODAY = date(2026, 10, 30)

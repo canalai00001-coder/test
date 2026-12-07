@@ -21,7 +21,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import accounts, charfix, config, workflow
+from . import accounts, charfix, config, run_lock, workflow
 
 
 def _settings(args) -> dict:
@@ -244,6 +244,16 @@ def cmd_schedule(args) -> int:
         print("中止しました")
         return 1
 
+    if not args.dry_run:
+        # ほかのPCと同じ行を同時に流さないよう、作る前に「実行中」の印を書く（募集番号を振る前に決める）
+        got, skipped = run_lock.claim_many(_PlanBook(ai), [p.row for p in targets], settings, force=args.force)
+        for row, why in sorted(skipped.items()):
+            print(f"{row}行目は飛ばします：{why}")
+        targets = [p for p in targets if p.row in got]
+        if not targets:
+            print("実行できる行がありません")
+            return 0
+
     numbers = plan.entry_numbers()
     if not args.dry_run:
         for company in _need_numbers(targets, numbers):
@@ -251,12 +261,15 @@ def cmd_schedule(args) -> int:
             if found is None:
                 print(f"{company}：「募集番号の先頭」が空で、前回の続きも分かりません。ヒトマネでも最後の募集番号を見つけられませんでした。"
                       "最初の行の「募集番号の先頭」を入れてください")
+                _release(ai, targets, f"{company} の募集番号の続きが分かりません。「募集番号の先頭」を入れてください")
                 return 1
             numbers[company] = found
     try:
         gen_targets = plan.to_targets(targets, today, numbers)
     except RuntimeError as e:
         print(e)
+        if not args.dry_run:
+            _release(ai, targets, str(e))
         return 1
     results = _generate_plan(targets, gen_targets, base, settings, today)
     failed = 0
@@ -312,6 +325,31 @@ def _codes_problem(up, ms) -> str | None:
                 "「募集番号の先頭」に空いている番号を入れてください")
     print("募集番号は空いていました")
     return None
+
+
+class _PlanBook:
+    """run_lock が使う形（plan_table / write_plan_result）で入稿予定表を読み書きする。"""
+
+    def __init__(self, ai):
+        self.ai = ai
+
+    def plan_table(self, sheet=None):
+        from . import plan
+        return self.ai.worksheet(plan.SHEET).get_all_values()
+
+    def write_plan_result(self, row, text, sheet=None):
+        from . import plan
+        plan.write_result(self.ai, row, text)
+
+
+def _release(ai, targets, why: str) -> None:
+    """「実行中」の印を書いたあと、作る前に止まったとき、印を失敗の結果で上書きして外す。"""
+    from . import plan
+    for p in targets:
+        try:
+            plan.write_result(ai, p.row, f"❌作れませんでした（{datetime.now():%m/%d %H:%M}）：{why}")
+        except Exception as e:
+            print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
 
 
 def _need_numbers(plans, numbers: dict) -> list[str]:

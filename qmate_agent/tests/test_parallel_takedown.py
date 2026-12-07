@@ -12,6 +12,19 @@ from qmate_agent import __main__ as main
 from qmate_agent import config, takedown
 
 
+# ほかのPCとの「実行中」の印（run_lock）は test_run_lock.py で確かめる。ここでは素通りさせる
+_NOLOCK = mock.patch("qmate_agent.run_lock.claim", return_value="")
+
+
+def setUpModule():
+    _NOLOCK.start()
+
+
+def tearDownModule():
+    _NOLOCK.stop()
+
+
+
 def row(n, company, keep_memo="", date_to=date(2026, 11, 2)):
     return SimpleNamespace(row=n, company=company, key=f"td-{n}", date_from=date(2026, 11, 1),
                            date_to=date_to, memo="", status="", keep_memo=keep_memo)

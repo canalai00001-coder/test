@@ -83,7 +83,8 @@ def row_filter(date_from: date | None, date_to: date | None, memo: str = "", kee
 
 def make_chunks(src, out_dir: Path, label: str, update_type: str, status: str,
                 chunk_rows: int = 10000, encoding: str = "utf-8", newline: str = "\r\n",
-                keep=None, slim: bool = False, skip_status: str = "") -> tuple[list[Path], int]:
+                keep=None, slim: bool = False, skip_status: str = "",
+                full_zip: Path | None = None) -> tuple[list[Path], int]:
     """取り出した CSV の更新種別とステータスを書き換え、chunk_rows 件ずつのファイルに分ける。
 
     slim なら UID・更新種別・ステータス以外の欄を空にする（見出しはそのまま）。取り下げにはこの3つだけで足り、
@@ -93,18 +94,33 @@ def make_chunks(src, out_dir: Path, label: str, update_type: str, status: str,
     src は1つのファイルか、ファイルのリスト（月ごとに分けて取り出したもの。同じ UID は1回だけ）。
     keep を渡すと、メモ列の値で keep が True を返す行だけを残す。
     skip_status を渡すと、今そのステータスの行は飛ばす（掲載状況変更で、すでに変更後のステータスの原稿）。
+    full_zip を渡すと、選んだ行を取り出したときの中身のまま（更新種別・ステータスも書き換えずに）
+    1つの CSV にして、その ZIP に書く（取り下げた原稿の控え。入稿し直すときに使う）。
     戻り値は（分けたファイルのリスト, 取り下げる件数）。
     """
+    import io
+    import zipfile
+
     csv.field_size_limit(2 ** 31 - 1)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths, total, seen = [], 0, set()
     writer = f = None
+    zf = zf_text = full = None
+    if full_zip:
+        zf = zipfile.ZipFile(full_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True)
+        zf_text = io.TextIOWrapper(zf.open(f"{Path(full_zip).stem}.csv", "w", force_zip64=True),
+                                   encoding="utf-8-sig", newline="")
+        full = csv.writer(zf_text, lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL)
+    header_written = False
     for one in (src if isinstance(src, (list, tuple)) else [src]):
         with open(one, encoding="utf-8-sig", newline="") as fin:
             reader = csv.reader(fin)
             header = next(reader, None)
             if not header:
                 continue
+            if full and not header_written:
+                full.writerow(header)
+                header_written = True
             names = [base_name(h) for h in header]
             uid, kind, st = names.index("UID"), names.index("更新種別"), names.index("ステータス")
             memo = names.index("メモ") if "メモ" in names else None
@@ -116,6 +132,8 @@ def make_chunks(src, out_dir: Path, label: str, update_type: str, status: str,
                 if skip_status and row[st].strip() == skip_status:
                     continue
                 seen.add(row[uid])
+                if full:
+                    full.writerow(row)
                 if total % chunk_rows == 0:
                     if f:
                         f.close()
@@ -133,6 +151,11 @@ def make_chunks(src, out_dir: Path, label: str, update_type: str, status: str,
                 total += 1
     if f:
         f.close()
+    if zf:
+        zf_text.close()
+        zf.close()
+        if total == 0:
+            Path(full_zip).unlink(missing_ok=True)
     return paths, total
 
 
@@ -178,13 +201,16 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
         src.append(up.export_template(status, out_dir / name, memo=qy, log=log))
     keeps = keep_memos(keep_memo)
     keep = row_filter(date_from, date_to, memo, keep_memo) if (date_from or date_to or memo or keeps) else None
+    full_zip = out_dir / f"{label}_取り下げた原稿.zip" if _backup_on(settings) else None
     chunks, total = make_chunks(src, out_dir, label, td["update_type"], td["status"], td.get("chunk_rows", 10000),
-                                keep=keep, slim=td.get("slim_csv", False), **settings["csv"])
+                                keep=keep, slim=td.get("slim_csv", False), full_zip=full_zip, **settings["csv"])
     kept = keep.kept if keep else 0
     log(f"取り下げる原稿: {total}件（{len(chunks)}ファイルに分けました）"
         + (f"。残すメモ（{'、'.join(keeps)}）に当たる {kept}件 は残します" if keeps else ""))
     result = {"company": company, "count": total, "files": [str(c) for c in chunks], "uploaded": 0,
               "span": span, "memo": query, "kept": kept, "at": datetime.now().isoformat(timespec="seconds")}
+    if full_zip and full_zip.exists():
+        result["backup"] = str(full_zip)
     if dry_run:
         # 確認のときに取り出したファイルは残しておき、あとでそのまま取り下げられるようにする（use_prepared）
         if chunks:
@@ -198,7 +224,22 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
         if not r.ok:
             raise RuntimeError(f"取り下げの取り込みに失敗しました（{path.name}）: {r.message}")
         result["uploaded"] = i
+    _backup(result.get("backup"), settings, log)
     return result
+
+
+def _backup_on(settings: dict) -> bool:
+    from . import drive_backup
+    return (drive_backup.enabled(settings, drive_backup.TAKEDOWN_FOLDER)
+            and settings.get("takedown", {}).get("drive_backup", True))
+
+
+def _backup(path, settings: dict, log) -> None:
+    """取り下げ終わった原稿の控え（ZIP）を Google ドライブの「取り下げた原稿」フォルダに送る。失敗しても止めない。"""
+    if not path or not Path(path).exists() or not _backup_on(settings):
+        return
+    from . import drive_backup
+    drive_backup.backup([path], settings, log=log, subfolder=drive_backup.TAKEDOWN_FOLDER)
 
 
 def describe(date_from: date | None, date_to: date | None) -> str:
@@ -252,7 +293,8 @@ def save_prepared(result: dict, status: str, cond: dict | None = None) -> str:
     name = Path(result["files"][0]).parent.name
     _set_prepared(name, {"company": result["company"], "count": result["count"], "files": result["files"],
                                 "span": result["span"], "memo": result["memo"], "status": status, "at": result["at"],
-                         "kept": result.get("kept", 0), "cond": cond or {}, "uploaded": 0, "finished_at": ""})
+                         "kept": result.get("kept", 0), "cond": cond or {}, "uploaded": 0, "finished_at": "",
+                         "backup": result.get("backup", "")})
     return name
 
 
@@ -318,6 +360,7 @@ def use_prepared(name: str, settings: dict, headed: bool = False, log=print, tod
         _set_prepared(name, {"uploaded": i})
     r["finished_at"] = datetime.now().isoformat(timespec="seconds")
     _set_prepared(name, {"finished_at": r["finished_at"]})
+    _backup(r.get("backup"), settings, log)
     return {"company": r["company"], "count": r["count"], "files": r["files"], "uploaded": len(files),
             "span": r["span"], "memo": r["memo"], "kept": r.get("kept", 0), "at": r["finished_at"],
             "from_prepared": name}

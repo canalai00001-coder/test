@@ -106,15 +106,18 @@ class QmateUploader:
         return loc.first.inner_text() if loc.count() else ""
 
     def _wait_ready(self, page: Page) -> None:
-        """前の取り込みを処理している間は、Q-mate がアップロードボタンを押せなくするので、押せるまで読み込み直す。"""
-        times = self.cfg.get("result_poll_times", 0)
+        """前の取り込みを処理している間は、Q-mate がアップロードボタンを押せなくするので、押せるまで読み込み直す。
+
+        この待ちは約11分だが、10分を少し超えることがある（2026-12-03 に10分で諦めて25行が失敗した）ため、
+        ready_poll_times（既定 300回×5秒＝25分）まで待つ。"""
+        times = self.cfg.get("ready_poll_times", 300)
         for i in range(times + 1):
             if page.locator(self.cfg["upload_button_selector"]).first.is_enabled():
                 return
             if i < times:
                 time.sleep(self.cfg.get("result_poll_interval_ms", 5000) / 1000)
                 page.goto(self.cfg["upload_url"])
-        raise RuntimeError("前の CSV 取込がまだ処理中で、アップロードボタンが押せません。しばらくしてからやり直してください")
+        raise RuntimeError("前の CSV 取込がまだ処理中で、アップロードボタンが押せません（待ちきれませんでした）。しばらくしてからやり直してください")
 
     def _wait_result(self, page: Page, before: str) -> str:
         """結果欄が取り込み前と変わり、成功かエラーの文言が出るまで読み込み直す。"""

@@ -11,6 +11,19 @@ from qmate_agent import config, preview
 from qmate_agent.checks import Manuscript
 from tests.fixtures import clean_row, table
 
+
+# ほかのPCとの「実行中」の印（run_lock）は test_run_lock.py で確かめる。ここでは素通りさせる
+_NOLOCK = mock.patch("qmate_agent.run_lock.claim", return_value="")
+
+
+def setUpModule():
+    _NOLOCK.start()
+
+
+def tearDownModule():
+    _NOLOCK.stop()
+
+
 COMPANY = {"name": "canal benefits株式会社", "email": "canal.saiyou@gmail.com",
            "memo_name": "canal benefits株式会社/A", "others": {}}
 

@@ -243,16 +243,23 @@ def cmd_drive_backup(args) -> int:
     from . import drive_backup
 
     settings = config.load("settings.json")
-    try:
-        print(f"保存先: {drive_backup.check_folder(settings)}（共有ドライブ）")
-    except Exception as e:
-        print(f"保存先に届きません: {e}")
+    bad = False
+    for label, sub in (("入稿した原稿", ""), ("取り下げた原稿", drive_backup.TAKEDOWN_FOLDER)):
+        try:
+            name = drive_backup.check_folder(settings, sub)
+            inner = drive_backup._target(settings, sub)[1]
+            print(f"{label}の保存先: {name}{' / ' + inner if inner else ''}（共有ドライブ）")
+        except Exception as e:
+            print(f"{label}の保存先に届きません: {e}")
+            bad = True
+    if bad:
         return 1
-    paths = args.files or (drive_backup.failed() if args.retry else [])
-    if args.retry and not paths:
-        print("送り直す原稿はありません")
-    if paths:
-        return 0 if len(drive_backup.backup(paths, settings)) == len(paths) else 2
+    if args.files:
+        return 0 if len(drive_backup.backup(args.files, settings)) == len(args.files) else 2
+    if args.retry:
+        ok, total = drive_backup.retry(settings)
+        print("送り直す原稿はありません" if not total else f"送り直し: {ok}/{total}ファイル")
+        return 0 if ok == total else 2
     return 0
 
 
@@ -358,7 +365,7 @@ def cmd_schedule(args) -> int:
         t = gas_targets[c]
         if t.get("engine") == "python":
             continue  # ツールで生成するので GAS は使わない
-        url, token = t.get("gas_webapp_url", "").strip(), os.environ.get(t["token_env"], "").strip()
+        url, token = t.get("gas_webapp_url", "").strip(), config.secret(t["token_env"])
         missing = []
         if not url.startswith("https://"):
             missing.append(f"・{c}用の GAS のウェブアプリの URL が settings.json に入っていません"
@@ -392,6 +399,7 @@ def cmd_schedule(args) -> int:
 
     run_id = datetime.now().strftime("%H%M")
     failed = 0
+    _SKIPPED.clear()
     takedown_done = {}
     failed += _run_takedown_rows(td_targets, settings, args, book, td_sheet, done)
     if st_targets:
@@ -401,6 +409,8 @@ def cmd_schedule(args) -> int:
         t = gas_targets[c]
         gen_book = _spreadsheet(dict(settings, spreadsheet_id=t["spreadsheet_id"]))
         print(f"\n=== 入稿予定表 {p.row}行目（{c}） ===")
+        if not _claim(book, [p.row], settings, args):
+            continue
         try:
             if t.get("engine") == "python":
                 # 入稿しないとき（テスト）は使用履歴を書かない（書くと、試した職種名が30日使えなくなる）
@@ -450,7 +460,9 @@ def cmd_schedule(args) -> int:
             result = f"失敗（{datetime.now():%m/%d %H:%M}）{e}"
             print(result)
         _write_result(book, p.row, result)
-    print(f"\n完了: {len(targets) + len(td_targets) + len(st_targets) - failed}件 成功 / {failed}件 失敗")
+    skipped = len(_SKIPPED)
+    print(f"\n完了: {len(targets) + len(td_targets) + len(st_targets) - failed - skipped}件 成功 / {failed}件 失敗"
+          + (f" / {skipped}件 ほかのPCで実行中・実行済みのため飛ばしました" if skipped else ""))
     return 0 if not failed else 2
 
 
@@ -639,6 +651,22 @@ def cmd_upload_preview(args) -> int:
     if p.key in done:
         print(f"入稿予定表 {p.row}行目は {done[p.key]['finished_at']} に入稿済みです")
         return 1
+    book = _spreadsheet(settings)
+    if not _claim(book, [p.row], settings, SimpleNamespace(force=False)):
+        return 1
+    try:
+        code = _upload_preview(args, settings, m, p, done)
+    except Exception as e:
+        print(f"失敗しました: {e}")
+        code = 2
+    if code != 0:
+        _write_result(book, p.row, f"失敗（{datetime.now():%m/%d %H:%M}・テストから）{args.name}")
+    return code
+
+
+def _upload_preview(args, settings, m, p, done) -> int:
+    from . import generator, preview
+
     t = settings["schedule_targets"][m["commute"]]
     ms = preview.manuscript(args.name)
     print(f"テスト結果 {args.name} を入稿します（{m['company']} / {m['category']} / {len(ms.rows)}件）")
@@ -737,6 +765,8 @@ def _run_takedown_rows(td_targets, settings, args, book, td_sheet, done) -> int:
             keeps = list(dict.fromkeys(k for x in rows for k in takedown_keeps(x.keep_memo)))
             label = f"{r.row}行目" if len(rows) == 1 else f"{sc.row_ranges([x.row for x in rows])}行目（同じ条件なので1回にまとめます）"
             log(f"=== 取り下げ予定表 {label} ===")
+            if not _claim(book, [x.row for x in rows], settings, args, sheet=td_sheet, log=log):
+                continue
             if len(rows) > 1 and keeps:
                 log(f"残すメモ {len(keeps)}件 を合わせて取り下げます")
             res = _takedown(r.company, settings, args.headed, args.dry_run, log=log, date_from=r.date_from,
@@ -808,6 +838,8 @@ def _run_status_rows(st_targets, settings, args, book, st_sheet) -> int:
             memos = status_change.merge_memos(x.memos for x in rows)
             ranges = sc.row_ranges([x.row for x in rows])
             log(f"=== 掲載状況変更 {ranges}行目 ===")
+            if not _claim(book, [x.row for x in rows], settings, args, sheet=st_sheet, log=log):
+                continue
             try:
                 res = status_change.run(company, memos, r.to_status, settings, config.OUTPUT_DIR,
                                         export_status=r.status, headed=args.headed, dry_run=args.dry_run, log=log)
@@ -837,6 +869,24 @@ def _run_status_rows(st_targets, settings, args, book, st_sheet) -> int:
 
 # 会社ごとに同時に取り下げるとき、画面の表示と state のファイル・予定表への書き込みは1つずつ行う
 _STATE_LOCK = threading.RLock()
+_SKIPPED: list = []  # ほかのPCで実行中・実行済みのため飛ばした行
+
+
+def _claim(book, rows: list[int], settings: dict, args, sheet: str | None = None, log=None) -> bool:
+    """ほかのPCと同じ行を同時に実行しないよう、予定表の実行結果に「実行中」の印を書く（run_lock）。
+    ほかのPCで実行中・実行済みなら理由を出して False。テスト（dry_run）では印を書かない。"""
+    if getattr(args, "dry_run", False):
+        return True
+    from . import run_lock
+    from .schedule import row_ranges
+
+    with _STATE_LOCK:
+        why = run_lock.claim(book, rows, settings, sheet=sheet, force=getattr(args, "force", False))
+        if why:
+            _SKIPPED.extend(rows)
+    if why:
+        (log or _locked_print)(f"{row_ranges(rows)}行目は飛ばします：{why}")
+    return not why
 
 
 def _locked_print(msg: str) -> None:

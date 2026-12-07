@@ -201,7 +201,7 @@ class App:
                 continue  # ツールで生成するので GAS の URL・合言葉は使わない
             items.append((f"{c}用 GAS のウェブアプリの URL", t.get("gas_webapp_url", "").startswith("https://"),
                           "config\\settings.local.json に書いてください"))
-            items.append((f"{c}用の合言葉（{t['token_env']}）", bool(os.environ.get(t["token_env"])),
+            items.append((f"{c}用の合言葉（{t['token_env']}）", bool(config.secret(t["token_env"])),
                           f"setx {t['token_env']} 合言葉"))
         return [{"name": n, "ok": ok, "hint": h} for n, ok, h in items]
 
@@ -235,8 +235,12 @@ class App:
 
     @staticmethod
     def _after_update() -> dict:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(config.ROOT / "requirements.txt")],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cmd = [sys.executable, "-m", "pip", "install", "-q", "-r", str(config.ROOT / "requirements.txt")]
+        pkgs = config.ROOT.parent / "pkgs"
+        if pkgs.is_dir():
+            # 配布用の zip（Python 同梱）では、部品は隣の pkgs フォルダにある。足りない部品だけそこへ入れる
+            cmd += ["--target", str(pkgs), "--disable-pip-version-check"]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         return {"pip_ok": r.returncode == 0, "pip": (r.stdout + r.stderr)[-2000:]}
 
 
