@@ -71,7 +71,7 @@ def _worksheet(create: bool):
     import gspread
 
     settings = config.load("settings.json")
-    gc = gspread.service_account(filename=str(config.ROOT / settings["service_account_file"]))
+    gc = config.gspread_client(config.ROOT / settings["service_account_file"])
     book = gc.open_by_key(settings["spreadsheet_id"])
     try:
         return book.worksheet(SHEET)

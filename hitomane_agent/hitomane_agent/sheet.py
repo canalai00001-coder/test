@@ -13,7 +13,7 @@ class Spreadsheet:
         if self._book is None:
             import gspread
 
-            gc = gspread.service_account(filename=str(config.ROOT / self.settings["service_account_file"]))
+            gc = config.gspread_client(config.ROOT / self.settings["service_account_file"])
             self._book = gc.open_by_key(self.settings["spreadsheet_id"])
         return self._book
 

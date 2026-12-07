@@ -131,7 +131,7 @@ class App:
 
         from . import generator
         settings = self._settings()
-        gc = gspread.service_account(filename=str(config.ROOT / settings["service_account_file"]))
+        gc = config.gspread_client(config.ROOT / settings["service_account_file"])
         return generator.load_config(gc.open_by_key(settings["spreadsheet_id"]))
 
     # ---- 入稿予定表 ----
@@ -141,7 +141,7 @@ class App:
 
         from . import plan
         settings = self._settings()
-        gc = gspread.service_account(filename=str(config.ROOT / settings["service_account_file"]))
+        gc = config.gspread_client(config.ROOT / settings["service_account_file"])
         try:
             return gc.open_by_key(settings["spreadsheet_id"]).worksheet(plan.SHEET).get_all_values()
         except gspread.WorksheetNotFound:

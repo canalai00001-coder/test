@@ -92,7 +92,7 @@ def _books(settings):
     import gspread
 
     from . import generator
-    gc = gspread.service_account(filename=str(config.ROOT / settings["service_account_file"]))
+    gc = config.gspread_client(config.ROOT / settings["service_account_file"])
     return gc.open_by_key(generator.BASE_SPREADSHEET_ID), gc.open_by_key(settings["spreadsheet_id"])
 
 
@@ -102,7 +102,7 @@ def _shisaku_books(settings, need_bunrui: bool):
 
     from . import shisaku
     path = config.ROOT / settings["service_account_file"]
-    gc = gspread.service_account(filename=str(path))
+    gc = config.gspread_client(path)
     base = gc.open_by_key(shisaku.BASE_SPREADSHEET_ID)
     if not need_bunrui:
         return base, None, ""

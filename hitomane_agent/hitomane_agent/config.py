@@ -38,3 +38,14 @@ def save_local(name: str, change: dict) -> None:
             data = json.load(f)
     with open(local, "w", encoding="utf-8") as f:
         json.dump(_merge(data, change), f, ensure_ascii=False, indent=2)
+
+
+def gspread_client(filename):
+    """Google スプレッドシートにつなぐ。「1分あたりの読み取り回数の上限」（429）などに当たったら、少し待って自動でやり直す。
+    （上限は同じ鍵を使うツール・PC 全部で共有。2026-12-07 に予定表40行の実行で当たって止まった。Q-mate と同じ作り）"""
+    import gspread
+    try:
+        from gspread.http_client import BackOffHTTPClient
+        return gspread.service_account(filename=str(filename), http_client=BackOffHTTPClient)
+    except ImportError:
+        return gspread.service_account(filename=str(filename))

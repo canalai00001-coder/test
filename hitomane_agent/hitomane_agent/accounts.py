@@ -69,7 +69,7 @@ def find_company(companies: list[dict], name: str) -> dict:
 def _open(settings: dict):
     import gspread
 
-    gc = gspread.service_account(filename=str(config.ROOT / settings["service_account_file"]))
+    gc = config.gspread_client(config.ROOT / settings["service_account_file"])
     return gc.open_by_key(settings["login_spreadsheet_id"])
 
 
