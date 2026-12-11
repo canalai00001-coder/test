@@ -27,18 +27,25 @@ def _client(filename: str):
         return gspread.service_account(filename=filename)
 
 
+def split_id(spreadsheet_id: str) -> tuple[str, str]:
+    """「ID#頭の文字」を (ID, 頭の文字) に分ける。総合土台（いくつもの土台を1冊にまとめ、シート名の頭に
+    「Q通勤_」「Q入寮_」を付けたブック）は "1Vfq…#Q通勤_" のように書くと、その頭のシートだけを、頭を外した名前で読む。"""
+    sid, _, prefix = str(spreadsheet_id or "").partition("#")
+    return sid.strip(), prefix
+
+
 class Spreadsheet:
     def __init__(self, settings: dict):
         self.settings = settings
         self._book = None
+        self.book_id, self.sheet_prefix = split_id(settings.get("spreadsheet_id", ""))
 
     @property
     def book(self):
         if self._book is None:
             import gspread
 
-            self._book = _client(str(ROOT / self.settings["service_account_file"])).open_by_key(
-                self.settings["spreadsheet_id"])
+            self._book = _client(str(ROOT / self.settings["service_account_file"])).open_by_key(self.book_id)
         return self._book
 
     def output_sheet_names(self) -> list[str]:
@@ -146,7 +153,8 @@ class Spreadsheet:
             if key not in _VALUES:
                 _VALUES[key] = ws.get_all_values(value_render_option=ValueRenderOption.unformatted)
             return _VALUES[key]
-        return [(ws.title, (lambda ws=ws: get(ws))) for ws in _TITLES[sid]]
+        pre = self.sheet_prefix
+        return [(ws.title[len(pre):], (lambda ws=ws: get(ws))) for ws in _TITLES[sid] if ws.title.startswith(pre)]
 
     def usage_rows(self, sheet: str) -> list[list]:
         """使用履歴（見出しを除く）。シートが無ければ空。"""
@@ -154,7 +162,8 @@ class Spreadsheet:
         from gspread.utils import ValueRenderOption
 
         try:
-            values = self.book.worksheet(sheet).get_all_values(value_render_option=ValueRenderOption.unformatted)
+            values = self.book.worksheet(self.sheet_prefix + sheet).get_all_values(
+                value_render_option=ValueRenderOption.unformatted)
         except gspread.WorksheetNotFound:
             return []
         return values[1:]
@@ -163,6 +172,8 @@ class Spreadsheet:
         """使用履歴を書き戻す（GAS の flushUsageCache_ と同じく、2行目から全部書き直す。直近使用日は文字で）。"""
         import gspread
 
+        if self.sheet_prefix:
+            raise ValueError("総合土台には使用履歴を書きません（settings.json の usage_log を設定してください）")
         try:
             ws = self.book.worksheet(sheet)
         except gspread.WorksheetNotFound:
@@ -179,7 +190,7 @@ class Spreadsheet:
         from gspread.utils import ValueRenderOption
 
         try:
-            ws = self.book.worksheet(sheet)
+            ws = self.book.worksheet(self.sheet_prefix + sheet)
         except gspread.WorksheetNotFound:
             return None
         return ws.get_all_values(value_render_option=ValueRenderOption.unformatted)

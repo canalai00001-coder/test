@@ -25,7 +25,7 @@ from . import generator as g
 from .headers import NEW_FORMAT, OLD_FORMAT
 
 BASE_SPREADSHEET_ID = "1GVHb8nFdDmbAb8GPX0NYK58QRopGslhnObTTolSuLbY"  # ＜土台/施策用＞（HM_BASE_SPREADSHEET_ID）
-BUNRUI_SPREADSHEET_ID = "1zEqxa29LbRbMBV0jPy-O2Yj-6VeiUSOdj54qGGz5jkY"  # ＜ヒトマネ＞重め軽め職種分類
+BUNRUI_SPREADSHEET_ID = "1zEqxa29LbRbMBV0jPy-O2Yj-6VeiUSOdj54qGGz5jkY"  # ＜ヒトマネ＞重め軽め職種分類（開くときは basebook。settings の base_books で切り替える）
 LOC_USAGE_SHEET = "ヒトマネ_会社×勤務地×職種名_使用履歴"
 TITLE_SHEET = "タイトル編集"
 TITLE_DATA_START_ROW = 4
@@ -93,8 +93,9 @@ def from_grids(grids: list[g.Grid], title_rows: list[list], loc_rows=(), content
     return base
 
 
-def load_base(book) -> Base:
-    """＜土台/施策用＞を読む（読むだけ）。使用履歴・原稿確認用・テンプレのシートは生成に使わないので読まない。"""
+def load_base(book, with_usage: bool = True) -> Base:
+    """＜土台/施策用＞を読む（読むだけ）。使用履歴・原稿確認用・テンプレのシートは生成に使わないので読まない。
+    with_usage が False なら土台の使用履歴は読まない（共通の使用履歴 usage_log に移してあるとき）。"""
     names = [ws.title for ws in book.worksheets()]
     want = [n for n in names if n != TITLE_SHEET and not any(s in n for s in ("使用履歴", "原稿確認用", "テンプレ"))]
     params = {"valueRenderOption": "FORMATTED_VALUE"}
@@ -103,6 +104,8 @@ def load_base(book) -> Base:
     ranges = {TITLE_SHEET: f"{g._quote(TITLE_SHEET)}!A{TITLE_DATA_START_ROW}:H",
               LOC_USAGE_SHEET: f"{g._quote(LOC_USAGE_SHEET)}!A2:F",
               g.CONTENT_USAGE_SHEET_NAME: f"{g._quote(g.CONTENT_USAGE_SHEET_NAME)}!A2:C"}
+    if not with_usage:
+        ranges = {TITLE_SHEET: ranges[TITLE_SHEET]}
     have = [n for n in ranges if n in names]
     got = book.values_batch_get([ranges[n] for n in have], params=params).get("valueRanges", []) if have else []
     vals = dict(zip(have, (r.get("values", []) for r in got)))

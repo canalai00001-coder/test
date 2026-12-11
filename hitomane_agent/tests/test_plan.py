@@ -227,14 +227,43 @@ class TestSchedule(unittest.TestCase):
         self.assertIn("最後の募集番号を見つけられませんでした", out)
         self.assertEqual(FakeUploader.calls, [])
 
-    def test_remembered_number_is_used_without_search(self):
+    def test_remembered_number_wins_when_it_is_later(self):
+        plan.remember_number("canal benefits株式会社", "CB499")  # 取り下げで CB10〜CB499 がヒトマネから消えている
+        self.book.ws.table[1] = prow()
+        FakeUploader.last = ("CB9", "CB")
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("このパソコンが覚えている続きの CB500 のほうが先", out)
+        self.assertIn(b"CB500", FakeUploader.calls[0][0])
+
+    def test_other_pc_numbers_are_skipped(self):
+        # 12/3 に A さんのPCで CB100 まで入れ、12/4 に B さんのPCで CB700 まで入れた。12/5 に A さんのPCで入れる
+        plan.remember_number("canal benefits株式会社", "CB100")
+        self.book.ws.table[1] = prow()
+        FakeUploader.last = ("CB700", "CB")
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ヒトマネの最後の募集番号は CB700 でした。続きの CB701 から振ります", out)
+        self.assertIn(b"CB701", FakeUploader.calls[0][0])
+        self.assertEqual(plan.entry_numbers(), {"canal benefits株式会社": "CB703"})
+
+    def test_remembered_number_is_used_when_search_fails(self):
         plan.remember_number("canal benefits株式会社", "CB499")
         self.book.ws.table[1] = prow()
-        FakeUploader.last = ("CB9", "CB")  # 探さない
+        FakeUploader.last = None
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("このパソコンが覚えている続きの CB500 から振ります", out)
+        self.assertIn(b"CB500", FakeUploader.calls[0][0])
+        self.assertEqual(FakeUploader.checked, [["CB500", "CB501"]])  # 入れる前に空いているか確かめた
+
+    def test_prefix_in_plan_is_used_without_search(self):
+        self.book.ws.table[1] = prow(prefix="CB5000")
+        FakeUploader.last = ("CB9", "CB")
         code, out = self.cli("--yes", "--row", "2")
         self.assertEqual(code, 0, out)
         self.assertNotIn("最後の募集番号", out)
-        self.assertIn(b"CB500", FakeUploader.calls[0][0])
+        self.assertIn(b"CB5000", FakeUploader.calls[0][0])
 
     def test_stops_when_numbers_are_taken(self):
         FakeUploader.in_use = ["CB1"]
@@ -253,7 +282,7 @@ class TestSchedule(unittest.TestCase):
 
     def test_shisaku_rows(self):
         shisaku_patches = (mock.patch.object(cli, "_shisaku_books", return_value=(None, None, "")),
-                           mock.patch("hitomane_agent.shisaku.load_base", side_effect=lambda book: s.shisaku_base()))
+                           mock.patch("hitomane_agent.shisaku.load_base", side_effect=lambda book, **kw: s.shisaku_base()))
         for p in shisaku_patches:
             p.start()
             self.addCleanup(p.stop)

@@ -18,6 +18,12 @@ atexit.register(shutil.rmtree, _tmp, True)
 (_tmp / "config").mkdir()
 for _name in ("settings.json", "rules.json"):
     shutil.copy(config.CONFIG_DIR / _name, _tmp / "config" / _name)
+# スタンバイキーワードのブック（本物のスプレッドシート）は読まない。使う試験は standby_book を置き換える
+import json as _json
+_s = _json.loads((_tmp / "config" / "settings.json").read_text(encoding="utf-8"))
+_s["standby_book"] = {"spreadsheet_id": ""}
+_s["usage_log"] = {"spreadsheet_id": ""}  # 共通の使用履歴（本物）にも書かない。使う試験は設定を差し替える
+(_tmp / "config" / "settings.json").write_text(_json.dumps(_s, ensure_ascii=False), encoding="utf-8")
 config.CONFIG_DIR = _tmp / "config"
 config.STATE_DIR = _tmp / "state"
 config.OUTPUT_DIR = _tmp / "output"

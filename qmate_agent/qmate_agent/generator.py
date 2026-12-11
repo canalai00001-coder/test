@@ -1107,12 +1107,51 @@ def run(settings: dict, target: dict, req: Request, *, record_usage: bool = True
                      dorm=req.commute == "入寮" if dorm is None else dorm, company=req.company)
     for name in bank.company_sheets:
         log(f"{req.company} 専用の「{name}」を、キャッチコピー・応募資格・待遇などに使います")
-    usage = base.usage_rows(USAGE_SHEET)
+    commute = ("入寮" if dorm else "通勤") if dorm is not None else req.commute
+    usage = read_title_usage(settings, target, commute, base=base, log=log)
     gen = Generator(bank, usage, rng=rng)
     result = gen.generate(req, ignore_cooldown=ignore_cooldown)
     for name, n in bank.error_cells.items():
         result.warnings.append(f"⚠️土台の「{name}」シートに、読めていないセル（#REF! など）が{n}個あります。"
                                "その文例は使っていません。IMPORTRANGE の参照先を確かめてください")
     if record_usage:
-        base.write_usage(USAGE_SHEET, update_usage(usage, req.company, req.category, result.title_counts, gen.now))
+        record_title_usage(settings, target, commute, req.company, req.category, result.title_counts, gen.now,
+                           base=base, usage=usage, log=log)
     return result
+
+
+def read_title_usage(settings: dict, target: dict, commute: str, base=None, log=print) -> list:
+    """30日ルールに使う職種名の使用履歴（会社名, 職種番号, 職種名, 使用回数, 原稿数, 直近使用日 の行）。
+    settings の usage_log があれば両ツール共通の使用履歴から、無ければ土台の「アカウント×職種名_使用履歴」から読む。"""
+    from . import config, usage_log
+    from .sheet import ROOT, Spreadsheet, _client
+
+    if usage_log.enabled(settings):
+        client = _client(str(ROOT / settings["service_account_file"]))
+        rows = usage_log.read(client, settings, [usage_log.q_area(commute)], config.STATE_DIR, log=log)
+        return usage_log.title_table(rows)
+    base = base or Spreadsheet(dict(settings, spreadsheet_id=target["base_spreadsheet_id"]))
+    if getattr(base, "sheet_prefix", ""):
+        raise ValueError("総合土台を使うときは、settings.json の usage_log（共通の使用履歴）も設定してください")
+    return base.usage_rows(USAGE_SHEET)
+
+
+def record_title_usage(settings: dict, target: dict, commute: str, company: str, category: str, counts: dict,
+                       now: datetime, base=None, usage=None, log=print) -> None:
+    """使った職種名を使用履歴に書く（usage_log があれば1行ずつ足す。無ければ土台の表を書き直す）。"""
+    from . import config, usage_log
+    from .run_lock import pc_name
+    from .sheet import ROOT, Spreadsheet, _client
+
+    if not counts:
+        return
+    if usage_log.enabled(settings):
+        client = _client(str(ROOT / settings["service_account_file"]))
+        area, when, pc = usage_log.q_area(commute), usage_log.stamp(now), pc_name(settings)
+        rows = [usage_log.make_row(area, "職種名", company, category, title, n, when=when, pc=pc)
+                for title, n in counts.items()]
+        usage_log.append(client, settings, rows, config.STATE_DIR, log=log)
+        return
+    base = base or Spreadsheet(dict(settings, spreadsheet_id=target["base_spreadsheet_id"]))
+    usage = base.usage_rows(USAGE_SHEET) if usage is None else usage
+    base.write_usage(USAGE_SHEET, update_usage(usage, company, category, counts, now))

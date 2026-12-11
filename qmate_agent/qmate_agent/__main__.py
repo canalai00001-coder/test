@@ -424,6 +424,7 @@ def cmd_schedule(args) -> int:
                 _write_result(book, p.row, result)
                 continue
             values = sc.config_row(p, c, t, rules, today, run_id, args.status, args.count)
+            _fill_standby(dict(zip(sc.CONFIG_FIELDS[c], values)), settings, values, sc.CONFIG_FIELDS[c])
             # GAS は実行状況が空欄の行をすべて生成するので、ほかの未実行の予約行があると一緒に作られてしまう
             others = gen_book.pending_config_rows(sc.status_column(c))
             if others:
@@ -466,6 +467,21 @@ def cmd_schedule(args) -> int:
     return 0 if not failed else 2
 
 
+def _fill_standby(v: dict, settings: dict, values: list | None = None, fields: list | None = None) -> None:
+    """入稿予定表のスタンバイキーワードが空欄なら、スタンバイキーワードのブックから1つ選んで入れる（standby_book.py）。
+    values・fields を渡すと、GAS の実行設定に書く行（values）にも入れる。選べなければ空欄のまま（土台の候補から選ぶ）。"""
+    from . import standby_book
+    if v.get("スタンバイキーワード"):
+        return
+    kw = standby_book.pick(settings)
+    if not kw:
+        return
+    v["スタンバイキーワード"] = kw
+    if values is not None and fields is not None:
+        values[fields.index("スタンバイキーワード")] = kw
+    print(f"スタンバイキーワード（空欄のため、スタンバイキーワードのブックから選びました）: {kw}")
+
+
 def _generate_locally(p, c, t, settings, rules, today, run_id, args, record_usage=True, ignore_cooldown=False):
     """GAS を使わず、ツールで予約1行分の原稿を作る。実行設定シートは使わない（入稿予定表の値から直接作る）。"""
     from . import generator, schedule as sc
@@ -473,6 +489,7 @@ def _generate_locally(p, c, t, settings, rules, today, run_id, args, record_usag
     from .qmate_headers import QMATE_HEADERS
 
     v = dict(zip(sc.CONFIG_FIELDS[c], sc.config_row(p, c, t, rules, today, run_id, args.status, args.count)))
+    _fill_standby(v, settings)
     req = generator.Request(
         category=v["職種番号"], company=v["会社名"], count=int(v["原稿数"]) if v["原稿数"] else None, commute=c,
         employment=v["雇用形態"], update_type=v["更新種別"], status=v["ステータス"], image_category=v["画像カテゴリー"],
@@ -665,7 +682,7 @@ def cmd_upload_preview(args) -> int:
 
 
 def _upload_preview(args, settings, m, p, done) -> int:
-    from . import generator, preview
+    from . import generator, preview, usage_log
 
     t = settings["schedule_targets"][m["commute"]]
     ms = preview.manuscript(args.name)
@@ -682,10 +699,9 @@ def _upload_preview(args, settings, m, p, done) -> int:
         print("入稿に失敗しました")
         return 2
     if m.get("title_counts"):
-        base = _spreadsheet(dict(settings, spreadsheet_id=t["base_spreadsheet_id"]))
-        usage = base.usage_rows(generator.USAGE_SHEET)
-        base.write_usage(generator.USAGE_SHEET, generator.update_usage(
-            usage, m["company"], m["usage_category"], m["title_counts"], datetime.now()))
+        base = None if usage_log.enabled(settings) else _spreadsheet(dict(settings, spreadsheet_id=t["base_spreadsheet_id"]))
+        generator.record_title_usage(settings, t, m["commute"], m["company"], m["usage_category"], m["title_counts"],
+                                     datetime.now(), base=base)
         print("使用履歴に書きました: " + "、".join(m["title_counts"]))
     text = f"入稿済み（{datetime.now():%m/%d %H:%M}・テストから）{ms.name}"
     _spreadsheet(settings).write_plan_result(p.row, text)

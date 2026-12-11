@@ -338,6 +338,29 @@ class TestScheduleCommand(unittest.TestCase):
         self.assertIs(u.call_args.args[0].manuscript, ms)
         self.assertIn("入稿済み", book.results[3])
 
+    def test_blank_standby_keyword_comes_from_standby_book(self):
+        # スタンバイキーワードが空欄なら、スタンバイキーワードのブックから選ぶ（ツールで作るとき）
+        from qmate_agent import generator, standby_book
+        from qmate_agent.qmate_headers import QMATE_HEADERS
+        self.engine = "python"
+        seen = {}
+
+        def fake_run(settings, target, req, **kw):
+            seen["req"] = req
+            return generator.Result([{h: "" for h in QMATE_HEADERS}], {"x": 1}, [])
+        book = FakeBook("")
+        with mock.patch.object(generator, "run", fake_run),                 mock.patch.object(standby_book, "keywords", return_value=["ガッツリ稼ぐ"]):
+            self.run_schedule(book)
+        self.assertEqual(seen["req"].standby_keyword, "ガッツリ稼ぐ")
+
+    def test_blank_standby_keyword_is_sent_to_gas(self):
+        # GAS で作るときも、実行設定の予約行にブックから選んだキーワードを入れる
+        from qmate_agent import standby_book
+        book = FakeBook("✅完了 → 出力_G予定3")
+        with mock.patch.object(standby_book, "keywords", return_value=["かんたん系"]):
+            self.run_schedule(book)
+        self.assertEqual(book.appended[0][sc.CONFIG_FIELDS["通勤"].index("スタンバイキーワード")], "かんたん系")
+
     def test_dry_run_does_not_record_usage(self):
         # 入稿しないテストで使用履歴を書くと、試した職種名が30日使えなくなる
         from qmate_agent import generator

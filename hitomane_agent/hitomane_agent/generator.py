@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta
 
 from .headers import NEW_FORMAT, OLD_FORMAT
 
-BASE_SPREADSHEET_ID = "1fTDLsTOIcf-JONthvU-60rWqUVSF6mkvK2HmYcSb3CI"  # HM_BASE_SPREADSHEET_ID
+BASE_SPREADSHEET_ID = "1fTDLsTOIcf-JONthvU-60rWqUVSF6mkvK2HmYcSb3CI"  # HM_BASE_SPREADSHEET_ID（開くときは basebook。settings の base_books で総合土台に切り替える）
 CONFIG_SHEET_NAME = "ヒトマネ実行設定"
 LIST_SHEET_NAME = "_ヒトマネ_プルダウン用リスト（自動生成・編集不要）"
 USAGE_SHEET_NAME = "ヒトマネ_アカウント×職種名_使用履歴"
@@ -838,12 +838,15 @@ def _quote(name: str) -> str:
     return "'" + name.replace("'", "''") + "'"
 
 
-def load_base(base_book) -> tuple[list[Grid], Usage]:
-    """＜土台＞のシート（書式付きの値）と使用履歴。シートは1回のまとめ読みで読む。"""
+def load_base(base_book, with_usage: bool = True) -> tuple[list[Grid], Usage]:
+    """＜土台＞のシート（書式付きの値）と使用履歴。シートは1回のまとめ読みで読む。
+    with_usage が False なら土台の使用履歴は読まない（共通の使用履歴 usage_log に移してあるとき）。"""
     names = [ws.title for ws in base_book.worksheets()]
     want = [n for n in names if not any(s in n for s in SKIP_SHEETS)]
     res = base_book.values_batch_get([_quote(n) for n in want], params={"valueRenderOption": "FORMATTED_VALUE"})
     grids = [Grid(n, vr.get("values", [])) for n, vr in zip(want, res.get("valueRanges", []))]
+    if not with_usage:
+        return grids, Usage()
     ranges = []
     if USAGE_SHEET_NAME in names:
         ranges.append(f"{_quote(USAGE_SHEET_NAME)}!A2:F")

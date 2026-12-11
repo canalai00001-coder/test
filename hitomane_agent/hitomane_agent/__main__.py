@@ -88,26 +88,35 @@ def _manuscript(args, settings):
     return workflow.load_manuscript(settings, sheet=args.sheet, csv=args.csv)
 
 
+def _check_combined(settings) -> None:
+    """総合土台には使用履歴が無いので、総合土台を使うときは共通の使用履歴（usage_log）も要る。"""
+    from . import basebook, usage_log
+    if basebook.uses_combined(settings) and not usage_log.enabled(settings):
+        raise SystemExit("総合土台を使うときは、settings.json の usage_log（共通の使用履歴）も設定してください")
+
+
 def _books(settings):
     import gspread
 
-    from . import generator
+    from . import basebook
+    _check_combined(settings)
     gc = config.gspread_client(config.ROOT / settings["service_account_file"])
-    return gc.open_by_key(generator.BASE_SPREADSHEET_ID), gc.open_by_key(settings["spreadsheet_id"])
+    return basebook.open_book(gc, settings, "通常"), gc.open_by_key(settings["spreadsheet_id"])
 
 
 def _shisaku_books(settings, need_bunrui: bool):
     """施策用の土台と、6重め/7軽めを作るときの ＜ヒトマネ＞重め軽め職種分類 の読み方（読めなければ None と理由）。"""
     import gspread
 
-    from . import shisaku
+    from . import basebook, shisaku
+    _check_combined(settings)
     path = config.ROOT / settings["service_account_file"]
     gc = config.gspread_client(path)
-    base = gc.open_by_key(shisaku.BASE_SPREADSHEET_ID)
+    base = basebook.open_book(gc, settings, "施策")
     if not need_bunrui:
         return base, None, ""
     try:
-        return base, shisaku.bunrui_reader(gc.open_by_key(shisaku.BUNRUI_SPREADSHEET_ID)), ""
+        return base, shisaku.bunrui_reader(basebook.open_book(gc, settings, "分類")), ""
     except Exception as e:
         import json
         who = json.loads(path.read_text(encoding="utf-8")).get("client_email", "ツールの読み取り用アカウント")
@@ -140,7 +149,8 @@ def cmd_generate(args) -> int:
         return 1
     base, ai = _books(settings)
     print("土台と予約リストを読んでいます…")
-    grids, usage = generator.load_base(base)
+    from . import usage_log
+    grids, usage = generator.load_base(base, with_usage=not usage_log.enabled(settings))
     bank = generator.build_bank(grids)
     targets = generator.read_targets(generator.load_config(ai), include_done=args.include_done)
     known = set(generator.groups_of(targets))
@@ -185,12 +195,12 @@ def cmd_plan_sheet(args) -> int:
 
     settings = _settings(args)
     base, ai = _books(settings)
-    grids, _ = generator.load_base(base)
+    grids, _ = generator.load_base(base, with_usage=False)
     sbase = reader = None
     try:  # 職種名指定・市区町村の候補は施策の土台、6重め/7軽めは分類ブックから
         from . import shisaku
         book, reader, why = _shisaku_books(settings, need_bunrui=True)
-        sbase = shisaku.load_base(book)
+        sbase = shisaku.load_base(book, with_usage=False)
         if why:
             print(why)
     except Exception as e:
@@ -257,14 +267,23 @@ def cmd_schedule(args) -> int:
 
     numbers = plan.entry_numbers()
     if not args.dry_run:
-        for company in _need_numbers(targets, numbers):
-            found = _find_last_code(infos[company], settings, args.headed)
-            if found is None:
-                print(f"{company}：「募集番号の先頭」が空で、前回の続きも分かりません。ヒトマネでも最後の募集番号を見つけられませんでした。"
+        # 募集番号の先頭が空なら、毎回ヒトマネで最後の番号を探して続きから振る（ほかのPC・手作業で入れた分も飛ばせる）。
+        # このPCが覚えている続きのほうが先なら、そちらを使う（取り下げで消えた番号を使い直さない）
+        for company in _need_numbers(targets):
+            remembered = numbers.get(company, "")
+            found = _find_last_code(infos[company], settings, args.headed, stem=_stem(remembered))
+            nxt = _later(found, remembered)
+            if not nxt:
+                print(f"{company}：「募集番号の先頭」が空で、ヒトマネでも最後の募集番号を見つけられませんでした。"
                       "最初の行の「募集番号の先頭」を入れてください")
                 _release(ai, targets, f"{company} の募集番号の続きが分かりません。「募集番号の先頭」を入れてください")
                 return 1
-            numbers[company] = found
+            if found is None:
+                print(f"{company}：ヒトマネで最後の募集番号を見つけられなかったため、このパソコンが覚えている続きの {nxt} から振ります"
+                      "（入れる前に、ヒトマネで空いているかを確かめます）")
+            elif nxt != found:
+                print(f"{company}：このパソコンが覚えている続きの {nxt} のほうが先なので、そこから振ります")
+            numbers[company] = nxt
     try:
         gen_targets = plan.to_targets(targets, today, numbers)
     except RuntimeError as e:
@@ -449,27 +468,53 @@ def _release(ai, targets, why: str) -> None:
         print(f"（実行結果を入稿予定表に書けませんでした：{e}）")
 
 
-def _need_numbers(plans, numbers: dict) -> list[str]:
-    """最初の行の「募集番号の先頭」が空で、前回の続きも覚えていない会社（手作業から移ってきた会社）。"""
+def _need_numbers(plans) -> list[str]:
+    """最初の行の「募集番号の先頭」が空の会社（ヒトマネで続きの番号を探す）。"""
     out, seen = [], set()
     for p in plans:
         if p.company in seen:
             continue
         seen.add(p.company)
-        if not p.prefix and not numbers.get(p.company):
+        if not p.prefix:
             out.append(p.company)
     return out
 
 
-def _find_last_code(info, settings, headed=False) -> str | None:
-    """ヒトマネで最後の募集番号を探し、その続きの番号を返す（numbering.py）。"""
+def _stem(code: str) -> str | None:
+    """募集番号の文字の部分（CB500 → CB）。分からなければ None（ヒトマネの一覧から決める）。"""
+    from . import numbering
+    try:
+        return numbering.split(code)[0] or None
+    except numbering.NumberingError:
+        return None
+
+
+def _later(a: str | None, b: str | None) -> str | None:
+    """次に使う募集番号の候補 a（ヒトマネで探した続き）と b（このPCが覚えている続き）の、先のほう。
+    文字の部分が違えば a（ヒトマネにある番号）を使う。"""
+    from . import numbering
+    if not a or not b:
+        return a or b or None
+    try:
+        (sa, na), (sb, nb) = numbering.split(a), numbering.split(b)
+    except numbering.NumberingError:
+        return a
+    return b if sa == sb and int(nb) > int(na) else a
+
+
+def _find_last_code(info, settings, headed=False, stem: str | None = None) -> str | None:
+    """ヒトマネで最後の募集番号を探し、その続きの番号を返す（numbering.py）。探せなければ None。"""
     from . import numbering
     from .uploader import HitomaneUploader
 
     company = info.get("company", "")
-    print(f"{company}：「募集番号の先頭」が空で、前回の続きも覚えていないため、ヒトマネで最後の募集番号を探しています…（数分〜10分ほど）")
+    print(f"{company}：「募集番号の先頭」が空のため、ヒトマネで最後の募集番号を探しています…（数分ほど）")
     up = HitomaneUploader(info, settings["hitomane"], config.OUTPUT_DIR / "募集番号の確認", headed=headed)
-    found = up.last_code()
+    try:
+        found = up.last_code(stem)
+    except Exception as e:  # ログインできない・画面が変わったなど
+        print(f"{company}：ヒトマネで最後の募集番号を探せませんでした：{e}")
+        return None
     if found is None:
         return None
     last, stem = found
@@ -482,18 +527,18 @@ def _generate_plan(plans, gen_targets, base, settings, today) -> dict:
     """入稿予定表の行を、作り方（通常/施策）ごとの作り方で、上の行から順に作る。{行: GroupResult}。
 
     募集番号は、作り方が違っても同じ会社なら前の行の続きを使う。使う土台だけを読む。"""
-    from . import generator, plan, shisaku
+    from . import generator, plan, shisaku, usage_log
 
     results, bank, usage, sbase, reader, why = {}, None, None, None, None, ""
     if any(not p.shisaku for p in plans):
         print("\n土台を読んでいます…")
-        grids, usage = generator.load_base(base)
+        grids, usage = generator.load_base(base, with_usage=not usage_log.enabled(settings))
         bank, usage = generator.build_bank(grids), plan.merge_usage(usage)
     if any(p.shisaku for p in plans):
         print("施策用の土台を読んでいます…")
         need = any(p.shisaku and generator._content_category(p.category) in ("重め", "軽め") for p in plans)
         sbook, reader, why = _shisaku_books(settings, need)
-        sbase = plan.merge_shisaku_usage(shisaku.load_base(sbook))
+        sbase = plan.merge_shisaku_usage(shisaku.load_base(sbook, with_usage=not usage_log.enabled(settings)))
     continuation = {}
     from . import work_numbers
     guard = work_numbers.Guard.load(today)  # 同じ日のお仕事番号と重ねない（重なれば選び直して知らせる）
@@ -730,8 +775,34 @@ def cmd_takedown(args) -> int:
         print(f"{'成功' if r.ok else '失敗'}: {r.file} {r.message}\n  {r.row_text}")
     if len(results) < len(prepared["files"]):
         print(f"失敗したため、残りの {len(prepared['files']) - len(results)} ファイルは取り込んでいません")
+    if ok:
+        _backup_takedown(out_dir, prepared, settings)
     print("取り下げました" if ok else "取り下げは途中で止まりました。取込ファイル一覧を確かめてください")
     return 0 if ok else 2
+
+
+def _backup_takedown(out_dir: Path, prepared: dict, settings: dict) -> None:
+    """取り下げた原稿の控え（取り出したときの中身＝書き換える前と、取り込んだ取り下げ用の CSV）を ZIP にして
+    Google ドライブの「取り下げた原稿/年-月」に置く。失敗しても取り下げは済んでいるので止めない。"""
+    import zipfile
+
+    from . import drive_backup
+    off = (settings.get("drive_backup") or {}).get("takedown_backup") is False
+    if off or not drive_backup.enabled(settings, drive_backup.TAKEDOWN_FOLDER):
+        return
+    files = [out_dir / "取り出し.csv"] + [Path(f) for f in prepared["files"]]
+    files = [f for f in files if f.exists()]
+    if not files:
+        return
+    z = out_dir / f"{out_dir.name}.zip"
+    try:
+        with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in files:
+                zf.write(f, f.name)
+    except Exception as e:
+        print(f"（取り下げた原稿の控えを作れませんでした：{e}。取り下げは済んでいます）")
+        return
+    drive_backup.backup([z], settings, subfolder=drive_backup.TAKEDOWN_FOLDER)
 
 
 COMPANY_HELP = "入れる会社（会社名・会社のコード・会社名の一部）。1社だけのときと settings の company があるときは省ける"
@@ -742,16 +813,24 @@ def cmd_drive_backup(args) -> int:
     from . import drive_backup
 
     settings = config.load("settings.json")
-    try:
-        print(f"保存先: {drive_backup.check_folder(settings)}（共有ドライブ）")
-    except Exception as e:
-        print(f"保存先に届きません: {e}")
+    bad = False
+    for label, sub in (("入稿した原稿", ""), ("取り下げた原稿", drive_backup.TAKEDOWN_FOLDER)):
+        try:
+            name = drive_backup.check_folder(settings, sub)
+            inner = drive_backup._target(settings, sub)[1]
+            print(f"{label}の保存先: {name}{' / ' + inner if inner else ''}（共有ドライブ）")
+        except Exception as e:
+            print(f"{label}の保存先に届きません: {e}")
+            bad = True
+    if bad:
         return 1
-    paths = args.files or (drive_backup.failed() if args.retry else [])
-    if args.retry and not paths:
-        print("送り直す原稿はありません")
-    if paths:
-        return 0 if len(drive_backup.backup(paths, settings)) == len(paths) else 2
+    if args.files:
+        return 0 if len(drive_backup.backup(args.files, settings)) == len(args.files) else 2
+    if args.retry:
+        ok, total = drive_backup.retry(settings)
+        if not total:
+            print("送り直す原稿はありません")
+        return 0 if ok == total else 2
     return 0
 
 

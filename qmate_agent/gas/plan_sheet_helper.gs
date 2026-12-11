@@ -4,7 +4,8 @@
  * 実行設定シートに手で入力したときと同じ補助を、入稿予定表でも行う。
  *   - 職種名選択：6重め・7軽めのときだけ、その職種の職種名のプルダウンにする。
  *                 同じ会社で30日以内に使った職種名はプルダウンに出さない（候補にない値は入れられない）。
- *   - スタンバイキーワード：通勤／入寮それぞれの土台にある候補のプルダウンにする。
+ *   - スタンバイキーワード：スタンバイタイトルのブック（QMATE_PLAN_STANDBY_BOOK_ID）の「スタンバイタイトル」シート
+ *                 A列2行目以下のプルダウンにする（通勤・入寮とも。毎朝6時とメニューでも読み直す）。
  *   - 会社・職種・通勤/入寮を変えたら、職種名選択を消して選び直してもらう。
  *   - 「職種名の確認」列に、その職種名が使えるかを書く（30日以内に使っていないか、通勤/入寮の一覧にあるか、
  *     同じ会社・職種のまだ実行していない別の行と同じ職種名を選んでいないか）。使えないときはセルを赤くする。
@@ -24,11 +25,17 @@
  */
 
 const QMATE_PLAN_SHEET_NAME = '入稿予定表';
+// 総合土台（土台をまとめた1冊。シート名の頭に「Q通勤_」「Q入寮_」）から読むときは 'ID#頭の文字' と書く
+// （例 '1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q通勤_'）。ツールの settings.json の base_spreadsheet_id と同じにする
 const QMATE_PLAN_BASE_IDS = {
-  '通勤': '1ZfuZBafA0G1WPhpm_-7VnEdTF4mbiZkX0U-EQ09w0zY', // ＜土台＞Q-mate 求人原稿自動生成
-  '入寮': '1PDeksvTvzx6LqDC7nCz5fk4IX8Ssi3cKsRDYdVCTbdI', // ＜土台/入寮用＞Q-mate 求人原稿自動生成
+  '通勤': '1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q通勤_', // AI原稿作成/総合土台 の「Q通勤_」シート
+  '入寮': '1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q入寮_', // AI原稿作成/総合土台 の「Q入寮_」シート
 };
 const QMATE_PLAN_USAGE_SHEET = 'アカウント×職種名_使用履歴';
+// Q-mate・ヒトマネ共通の使用履歴（AI原稿作成/総合使用履歴）。ツールの settings.json の usage_log と同じものを入れる。
+// 空欄なら今までどおり土台の「アカウント×職種名_使用履歴」を見る
+const QMATE_PLAN_USAGE_LOG_ID = '1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI'; // AI原稿作成/総合使用履歴
+const QMATE_PLAN_USAGE_LOG_SHEET = '使用履歴';
 // プルダウンの候補を書き出しておく隠しシート。候補の数に上限がないよう、プルダウンはこのシートの範囲を参照する
 // （候補を直接プルダウンに入れると500件までしか入らず、7軽めの職種名は入りきらない）
 const QMATE_PLAN_LIST_SHEET = '_入稿予定表_候補（自動生成・編集不要）';
@@ -70,7 +77,7 @@ function qmatePlanOnOpen() {
 function qmatePlanCheckAll() {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(QMATE_PLAN_SHEET_NAME);
   if (!sh) return;
-  qmatePlanUpdate_(sh, qmatePlanColumns_(sh), {});
+  qmatePlanUpdate_(sh, qmatePlanColumns_(sh), { standby: true }); // スタンバイキーワードの候補も読み直す
   try {
     SpreadsheetApp.getActiveSpreadsheet().toast('職種名の確認をやり直しました', '入稿予定表', 5);
   } catch (err) {
@@ -155,8 +162,21 @@ function qmatePlanUpdate_(sh, cols, opts) {
     cell.setDataValidation(rules[k]);
   });
 
-  // スタンバイキーワード
-  if (cols['スタンバイキーワード']) {
+  // スタンバイキーワード：スタンバイタイトルのブックの候補を、I列（見出しの列）全体のプルダウンにする
+  // （入稿済みの行も、これから入れる行も同じ候補。通勤・入寮とも同じ）
+  const standbyCol = cols['スタンバイキーワード'];
+  const shared = standbyCol && (opts.standby || (opts.standbyRows || []).length)
+    ? qmatePlanStandbyKeywords_(null, '通勤') : [];
+  if (shared.length) {
+    const rule = SpreadsheetApp.newDataValidation()
+      .requireValueInRange(qmatePlanListRange_('スタンバイキーワード', shared), true).setAllowInvalid(true)
+      .setHelpText('「AI原稿作成/総合土台」のスタンバイタイトルシートから選びます（空欄ならツールがそこから選びます）').build();
+    if (opts.standby) {
+      sh.getRange(2, standbyCol, sh.getMaxRows() - 1, 1).setDataValidation(rule);
+    } else {
+      opts.standbyRows.forEach(r => sh.getRange(r, standbyCol).setDataValidation(rule));
+    }
+  } else if (standbyCol) { // ブックが読めないときは、前と同じ土台の候補
     const want = opts.standby ? live.map(row => row.row) : (opts.standbyRows || []);
     const ranges = {};
     want.forEach(r => {
@@ -247,8 +267,20 @@ function qmatePlanKey_(row) {
 // 土台・職種名一覧・使用履歴を、同じ実行のあいだ使い回す
 function qmatePlanBase_(cache, commute) {
   cache.bases = cache.bases || {};
-  if (!cache.bases[commute]) cache.bases[commute] = SpreadsheetApp.openById(QMATE_PLAN_BASE_IDS[commute]);
+  if (!cache.bases[commute]) cache.bases[commute] = qmatePlanOpenBase_(QMATE_PLAN_BASE_IDS[commute]);
   return cache.bases[commute];
+}
+
+// 土台を開く。'ID#頭の文字' なら、その頭のシートだけを、頭を外した名前で探せるようにする
+function qmatePlanOpenBase_(idWithPrefix) {
+  const parts = String(idWithPrefix).split('#');
+  const ss = SpreadsheetApp.openById(parts[0].trim());
+  const prefix = parts.slice(1).join('#');
+  return {
+    getSheetByName: name => ss.getSheetByName(prefix + name),
+    getSheets: () => ss.getSheets().filter(s => s.getName().indexOf(prefix) === 0),
+    nameOf: s => s.getName().slice(prefix.length),
+  };
 }
 
 function qmatePlanTitles_(cache, commute, kind) {
@@ -262,7 +294,9 @@ function qmatePlanUsed_(cache, row) {
   cache.used = cache.used || {};
   const k = qmatePlanKey_(row);
   if (!cache.used[k]) {
-    cache.used[k] = row.company ? qmatePlanLastUsed_(qmatePlanBase_(cache, row.commute), row.company, row.category) : {};
+    cache.used[k] = !row.company ? {}
+      : QMATE_PLAN_USAGE_LOG_ID ? qmatePlanLastUsedFromLog_(row.company, row.category, row.commute)
+      : qmatePlanLastUsed_(qmatePlanBase_(cache, row.commute), row.company, row.category);
   }
   return cache.used[k];
 }
@@ -351,7 +385,7 @@ function qmatePlanWarnIfRecentlyUsed_(sh, cols, r, cache) {
 // 6重め・7軽めのシート（A列=職種名）から職種名の一覧を読む
 function qmatePlanPairedTitles_(base, kind) {
   const re = new RegExp(`^\\d+${kind}$`);
-  const sh = base.getSheets().find(s => re.test(s.getName()));
+  const sh = base.getSheets().find(s => re.test(base.nameOf(s)));
   if (!sh || sh.getLastRow() < 2) return [];
   const top = sh.getRange(1, 1, Math.min(6, sh.getLastRow()), Math.min(sh.getLastColumn(), 30)).getValues();
   let headerRow = 1;
@@ -369,8 +403,23 @@ function qmatePlanPairedTitles_(base, kind) {
   return titles;
 }
 
-// スタンバイキーワードの候補。入寮用は「スタンバイタイトル」シートのA列、通勤用は「タイトル」シートのB列
-// （それぞれの GAS が実行設定のプルダウンに使っているのと同じ候補）
+// スタンバイキーワードの候補（2026-12-09 から）：スタンバイタイトルのブックの「スタンバイタイトル」シート A列2行目以下。
+// 通勤・入寮とも同じ候補。前後の＜＞は外す（原稿では「＜職種名＞…・キーワード」の形で入るため）。
+// そのブックが読めない・空のときは、前の候補（入寮は土台の「スタンバイタイトル」A列、通勤は「タイトル」B列）を使う
+const QMATE_PLAN_STANDBY_BOOK_ID = '1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ';
+const QMATE_PLAN_STANDBY_SHEET = 'スタンバイタイトル';
+
+// 確認用：スタンバイタイトルのブックを読めるかだけを試す（関数の選択でこれを選んで「実行」→ 実行ログに結果が出る）
+function qmatePlanTestStandby() {
+  const ss = SpreadsheetApp.openById(QMATE_PLAN_STANDBY_BOOK_ID);
+  Logger.log('ブック: ' + ss.getName());
+  const sh = ss.getSheetByName(QMATE_PLAN_STANDBY_SHEET);
+  if (!sh) { Logger.log('「' + QMATE_PLAN_STANDBY_SHEET + '」シートがありません'); return; }
+  Logger.log('最後の行: ' + sh.getLastRow());
+  const kw = qmatePlanStandbyKeywords_(null, '通勤');
+  Logger.log('候補 ' + kw.length + '件: ' + kw.slice(0, 5).join('、') + ' …');
+}
+
 function qmatePlanStandbyKeywords_(base, commute) {
   const seen = {};
   const list = [];
@@ -378,6 +427,13 @@ function qmatePlanStandbyKeywords_(base, commute) {
     const k = String(v || '').replace(/^＜/, '').replace(/＞$/, '').trim();
     if (k && !seen[k]) { seen[k] = true; list.push(k); }
   };
+  try {
+    const sh = SpreadsheetApp.openById(QMATE_PLAN_STANDBY_BOOK_ID).getSheetByName(QMATE_PLAN_STANDBY_SHEET);
+    if (sh && sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(v => add(v[0]));
+  } catch (err) {
+    Logger.log('スタンバイタイトルのブックを読めませんでした: ' + err.message);
+  }
+  if (list.length || !base) return list;
   if (commute === '入寮') {
     const sh = base.getSheetByName('スタンバイタイトル');
     if (sh && sh.getLastRow() >= 1) sh.getRange(1, 1, sh.getLastRow(), 1).getValues().forEach(v => add(v[0]));
@@ -401,6 +457,42 @@ function qmatePlanLastUsed_(base, company, category) {
     if (r[0] !== company || r[1] !== category || !r[5]) return;
     const d = r[5] instanceof Date ? r[5] : new Date(String(r[5]).trim().replace(' ', 'T'));
     if (!isNaN(d.getTime())) map[String(r[2])] = d;
+  });
+  return map;
+}
+
+// 共通の使用履歴（1回ごとに1行。区分・種類・会社・職種・職種名・件数・都道府県・市区町村・日時・PC）から
+// { 職種名: いちばん新しい日時 }。37万行あるので、Google の表の問い合わせで要る行だけを読む
+// （問い合わせが使えないときは全部読んで絞る。遅いが同じ結果）
+function qmatePlanLastUsedFromLog_(company, category, commute) {
+  const area = commute === '入寮' ? 'Q入寮' : 'Q通勤';
+  const sh = SpreadsheetApp.openById(QMATE_PLAN_USAGE_LOG_ID).getSheetByName(QMATE_PLAN_USAGE_LOG_SHEET);
+  const map = {};
+  if (!sh) return map;
+  const add = (title, when) => {
+    if (!title || !when) return;
+    const d = when instanceof Date ? when : new Date(String(when).trim().replace(' ', 'T'));
+    if (isNaN(d.getTime())) return;
+    if (!map[title] || map[title] < d) map[title] = d;
+  };
+  const lit = v => (String(v).indexOf("'") < 0 ? `'${v}'` : `"${v}"`); // 問い合わせの文字（' を含むときは " で囲む）
+  const q = `select E, I where A = '${area}' and B = '職種名' and C = ${lit(company)} and D = ${lit(category)}`;
+  try {
+    const url = `https://docs.google.com/spreadsheets/d/${QMATE_PLAN_USAGE_LOG_ID}/gviz/tq?gid=${sh.getSheetId()}`
+      + `&headers=1&tqx=out:csv&tq=${encodeURIComponent(q)}`;
+    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+                                         muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('問い合わせ ' + res.getResponseCode());
+    const rows = Utilities.parseCsv(res.getContentText('UTF-8'));
+    if (!rows.length || rows[0][0] !== '職種名・仕事内容' || rows[0][1] !== '日時') throw new Error('見出しが違う');
+    rows.slice(1).forEach(r => add(String(r[0]), r[1]));
+    return map;
+  } catch (e) {
+    console.log('使用履歴を絞って読めなかったので全部読みます: ' + e);
+  }
+  if (sh.getLastRow() < 2) return map;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues().forEach(r => {
+    if (r[0] === area && r[1] === '職種名' && String(r[2]) === company && String(r[3]) === category) add(String(r[4]), r[8]);
   });
   return map;
 }

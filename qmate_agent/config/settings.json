@@ -18,12 +18,16 @@
   "config_sheet": "実行設定",
   "generate_timeout_min": 30,
   "schedule_default_commute": "通勤",
+  "_standby_book_説明": "入稿予定表のスタンバイキーワードが空欄のとき、このブックのシートの A列2行目以下から1つ選ぶ（通勤・入寮とも。前後の＜＞は外す）。入稿予定表のプルダウンも同じ候補（gas/plan_sheet_helper.gs）。読めなければ土台の候補から選ぶ。",
+  "usage_log": {"spreadsheet_id": "1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI", "sheet": "使用履歴"},
+  "_usage_log_説明": "Q-mate・ヒトマネ共通の使用履歴（AI原稿作成/総合使用履歴 1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI）。spreadsheet_id を入れると、使った職種名・仕事内容・勤務地をここに1行ずつ足し、ここから読んで避ける（土台の使用履歴は読まない・書かない）。空欄なら今までどおり土台の使用履歴を使う。",
+  "standby_book": {"spreadsheet_id": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ", "sheet": "スタンバイタイトル"},
   "schedule_targets": {
     "通勤": {
       "spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4",
       "_engine_説明": "gas なら GAS（ウェブアプリ）で生成、python ならツールで生成する。python のときは base_spreadsheet_id の土台を読み、使用履歴もそこに書く。write_output_sheet を true にすると、生成した原稿を本体に「出力_…」シートとしても残す。",
       "engine": "python",
-      "base_spreadsheet_id": "1ZfuZBafA0G1WPhpm_-7VnEdTF4mbiZkX0U-EQ09w0zY",
+      "base_spreadsheet_id": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q通勤_",
       "write_output_sheet": false,
       "gas_webapp_url": "（通勤用 GAS のウェブアプリの URL）",
       "token_env": "QMATE_GAS_TOKEN",
@@ -42,8 +46,8 @@
     },
     "入寮": {
       "spreadsheet_id": "1f95vUf4SEPIbVwIkwrxRUID3reXgOj2i2n6wF7E06WA",
-      "engine": "gas",
-      "base_spreadsheet_id": "1PDeksvTvzx6LqDC7nCz5fk4IX8Ssi3cKsRDYdVCTbdI",
+      "engine": "python",
+      "base_spreadsheet_id": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q入寮_",
       "write_output_sheet": false,
       "gas_webapp_url": "（入寮用 GAS のウェブアプリの URL）",
       "token_env": "QMATE_GAS_TOKEN_DORM",

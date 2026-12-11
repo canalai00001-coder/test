@@ -96,5 +96,103 @@ class TestSharedUsage(unittest.TestCase):
         self.assertEqual(data["contents"], [["A社", "6重め", "ほかのPCで使った内容"]])
 
 
+class FakeCommonSheet:
+    """共通の使用履歴（総合使用履歴の「使用履歴」）の代わり。絞り込みの問い合わせは使えない作りにして、全部読みで試す。"""
+    def __init__(self, rows=None):
+        from hitomane_agent import usage_log
+        self.id = 1
+        self.rows = [list(usage_log.HEAD)] + [list(r) for r in (rows or [])]
+
+    def get_all_values(self):
+        return [list(r) for r in self.rows]
+
+    def append_rows(self, rows, **kw):
+        self.rows.extend(list(r) for r in rows)
+
+
+class FakeClient:
+    def __init__(self, sheet):
+        from types import SimpleNamespace
+        self.sheet = sheet
+        self.http_client = SimpleNamespace(session=SimpleNamespace(get=self._refuse))
+
+    def _refuse(self, *a, **k):
+        raise RuntimeError("問い合わせは使わない")
+
+    def open_by_key(self, sid):
+        from types import SimpleNamespace
+        return SimpleNamespace(worksheet=lambda name: self.sheet)
+
+
+class TestCommonUsageLog(TestSharedUsage):
+    """settings の usage_log があるときは、Q-mate と共通の使用履歴に区分「ヒトマネ」で書き、そこから読む。"""
+    def setUp(self):
+        super().setUp()
+        self.settings["usage_log"] = {"spreadsheet_id": "COMMON", "sheet": "使用履歴"}
+        # 今のPCは、このPCの古い記録（usage_local.json）を「ツール使用履歴」へ移し済み（それも共通の使用履歴へ写してある）
+        (self.state / shared_usage.MIGRATED).write_text('{"migrated_at": "2026-12-07T10:00:00"}', encoding="utf-8")
+        self.common = FakeCommonSheet([
+            ["ヒトマネ通常土台", "仕事内容", "A社", "6重め", "通常の土台で使った内容", "1", "", "", "2026-11-01 09:00", "移行"],
+            ["ヒトマネ施策土台", "勤務地", "A社", "6重め", "施策で使った職種名", "", "京都府", "京都市", "2026-11-01 09:00", "移行"],
+            ["Q通勤", "職種名", "A社", "6重め", "Q-mateの職種名", "5", "", "", "2026-12-08 09:00", "PC-Q"],
+        ])
+        p = mock.patch.object(shared_usage, "_client", return_value=FakeClient(self.common))
+        p.start()
+        self.addCleanup(p.stop)
+        old = mock.patch.object(shared_usage, "_worksheet", side_effect=AssertionError("ツール使用履歴は使わない"))
+        old.start()
+        self.addCleanup(old.stop)
+
+    # 「ツール使用履歴」を使う前提の試験は、ここでは流さない
+    test_record_goes_to_sheet_and_other_pc_sees_it = None
+    test_failed_send_is_kept_and_sent_next_time = None
+    test_unreadable_sheet_falls_back_to_this_pc = None
+    test_old_local_records_are_migrated_once = None
+    test_merge_usage_avoids_other_pc_titles = None
+
+    def test_record_goes_to_common_sheet_as_hitomane(self):
+        plan.record_usage(META)
+        new = self.common.rows[4:]
+        self.assertEqual([r[:2] for r in new], [["ヒトマネ", "職種名"], ["ヒトマネ", "仕事内容"], ["ヒトマネ", "勤務地"]])
+        self.assertEqual(new[0][9], "PC-A")
+
+    def test_normal_and_shisaku_read_their_own_base_rows(self):
+        plan.record_usage(META)
+        normal = shared_usage.load(areas=("ヒトマネ", "ヒトマネ通常土台"), log=self.logs.append)
+        shisaku = shared_usage.load(areas=("ヒトマネ", "ヒトマネ施策土台"), log=self.logs.append)
+        self.assertIn(["A社", "6重め", "通常の土台で使った内容"], normal["contents"])
+        self.assertNotIn(["A社", "6重め", "通常の土台で使った内容"], shisaku["contents"])
+        self.assertEqual([l[4] for l in shisaku["locations"]], ["施策で使った職種名", "部品の組立"])
+        self.assertEqual([l[4] for l in normal["locations"]], ["部品の組立"])
+        # ツールで入稿した分は通常・施策のどちらも避ける。Q-mate の行は読まない
+        for d in (normal, shisaku):
+            self.assertIn(["A社", "6重め", "部品を組み立てます"], d["contents"])
+            self.assertNotIn("Q-mateの職種名", [t[2] for t in d["titles"]])
+
+    def test_old_pending_rows_go_to_common_sheet(self):
+        (self.state / shared_usage.PENDING).write_text(json.dumps(
+            [["仕事内容", "A社", "6重め", "前に送れなかった内容", "", "", "", "2026-12-01 09:00", "PC-A"]],
+            ensure_ascii=False), encoding="utf-8")
+        data = shared_usage.load(areas=("ヒトマネ", "ヒトマネ通常土台"), log=self.logs.append)
+        self.assertIn(["A社", "6重め", "前に送れなかった内容"], data["contents"])
+        plan.record_usage(META)
+        self.assertIn("前に送れなかった内容", [r[4] for r in self.common.rows if r[0] == "ヒトマネ"])
+        self.assertEqual(json.loads((self.state / shared_usage.PENDING).read_text(encoding="utf-8")), [])
+
+    def test_unreadable_common_sheet_stops(self):
+        with mock.patch.object(shared_usage, "_client", side_effect=RuntimeError("つながりません")):
+            with self.assertRaises(RuntimeError) as cm:
+                shared_usage.load(log=self.logs.append)
+        self.assertIn("作るのをやめました", str(cm.exception))
+
+    def test_merge_usage_uses_titles_from_common_sheet(self):
+        from hitomane_agent import generator
+        self.common.rows.append(["ヒトマネ通常土台", "職種名", "A社", "6重め", "前に使った職種名", "10", "", "",
+                                 "2026-12-08 09:00", "移行"])
+        usage = plan.merge_usage(generator.Usage())
+        self.assertEqual([r[2] for r in usage.title_rows], ["前に使った職種名"])
+        self.assertEqual(usage.content_used["A社||6重め"], {"通常の土台で使った内容"})
+
+
 if __name__ == "__main__":
     unittest.main()

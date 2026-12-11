@@ -224,8 +224,8 @@ def record_usage(meta: dict) -> None:
 
 def merge_usage(usage: generator.Usage) -> generator.Usage:
     """土台の使用履歴に、ツールが入稿した分（ほかのPCの分も。shared_usage）を足す（同じ実行の後ろの予約が避けるのと同じ考え方）。"""
-    from . import shared_usage
-    data = shared_usage.load()
+    from . import shared_usage, usage_log
+    data = shared_usage.load(areas=usage_log.H_NORMAL)
     usage.title_rows.extend([list(r) for r in data.get("titles", [])])
     for comp, cat, content in data.get("contents", []):
         usage.content_used.setdefault(f"{comp}||{cat}", set()).add(content)
@@ -234,8 +234,8 @@ def merge_usage(usage: generator.Usage) -> generator.Usage:
 
 def merge_shisaku_usage(base):
     """施策用の土台の使用履歴に、ツールが入稿した分（ほかのPCの分も。shared_usage）を足す。"""
-    from . import shared_usage
-    return shisaku.remember_local(base, shared_usage.load())
+    from . import shared_usage, usage_log
+    return shisaku.remember_local(base, shared_usage.load(areas=usage_log.H_SHISAKU))
 
 
 def done() -> dict:

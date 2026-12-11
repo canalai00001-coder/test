@@ -8,11 +8,15 @@
 - シートに書けなかった分は state/usage_pending.json に残し、次に書くときにまとめて送る
 - シートを読めないときは、このパソコンの記録（usage_local.json と送れていない分）だけで避ける（今までどおり）
 - 初めて動いたときに、このパソコンの今までの記録（usage_local.json）もシートへ送る（1回だけ）
+
+settings.json の usage_log.spreadsheet_id があるときは、「ツール使用履歴」ではなく、Q-mate と共通の
+「総合使用履歴」の「使用履歴」シート（usage_log.py）に区分「ヒトマネ」で書き、そこから読む。
+このときは GAS 時代の土台の使用履歴も移してある（区分「ヒトマネ通常土台」「ヒトマネ施策土台」）ので、土台の使用履歴は読まない。
 """
 import json
 from datetime import datetime
 
-from . import config
+from . import config, usage_log
 
 SHEET = "ツール使用履歴"
 HEAD = ["種類", "会社", "職種", "職種名・仕事内容", "件数", "都道府県", "市区町村", "日時", "記録したPC"]
@@ -83,8 +87,30 @@ def _worksheet(create: bool):
         return ws
 
 
-def send(rows: list[list[str]], log=print) -> bool:
+def _client(settings: dict):
+    return config.gspread_client(config.ROOT / settings["service_account_file"])
+
+
+def _send_unified(rows: list[list[str]], settings: dict, log=print) -> bool:
+    """共通の使用履歴に区分「ヒトマネ」で足す（「ツール使用履歴」に送れていなかった分もいっしょに送る）。"""
+    old = _load(PENDING) or []
+    todo = [[usage_log.H_TOOL] + list(r) for r in old + list(rows)]
+    if old:
+        _save(PENDING, [])
+    try:
+        client = _client(settings)
+    except Exception as e:
+        usage_log._save_pending(config.STATE_DIR, usage_log.pending(config.STATE_DIR) + todo)
+        log(f"（使用履歴に書けませんでした：{e}。このパソコンに残し、次に書くときに送ります）")
+        return False
+    return usage_log.append(client, settings, todo, config.STATE_DIR, log=log)
+
+
+def send(rows: list[list[str]], log=print, settings: dict | None = None) -> bool:
     """rows と、前に送れなかった分をシートに足す。送れなければ usage_pending.json に残して False。"""
+    settings = settings or config.load("settings.json")
+    if usage_log.enabled(settings):
+        return _send_unified(rows, settings, log=log)
     pending = (_load(PENDING) or []) + rows
     if not pending:
         return True
@@ -106,7 +132,7 @@ def send(rows: list[list[str]], log=print) -> bool:
 
 def record(meta_data: dict, settings: dict, log=print) -> bool:
     """入稿した分（usage_local.json と同じ形の dict）をシートに足す。"""
-    return send(rows_from_data(meta_data, pc_name(settings)), log=log)
+    return send(rows_from_data(meta_data, pc_name(settings)), log=log, settings=settings)
 
 
 def migrate(settings: dict, log=print) -> None:
@@ -116,15 +142,26 @@ def migrate(settings: dict, log=print) -> None:
     local = _load("usage_local.json") or {}
     rows = rows_from_data(local, pc_name(settings))
     if rows:
-        send(rows, log=log)  # 送れなかった分は pending に残り、次に送るので、移したことにしてよい
+        send(rows, log=log, settings=settings)  # 送れなかった分は pending に残り、次に送るので、移したことにしてよい
     _save(MIGRATED, {"migrated_at": datetime.now().isoformat(timespec="seconds"), "rows": len(rows)})
     if rows:
         log(f"このパソコンの今までの使用記録 {len(rows)}行 を「{SHEET}」シートに移しました")
 
 
-def load(settings: dict | None = None, log=print) -> dict:
-    """全員分の記録（シート＋このパソコンで送れていない分）。シートを読めなければこのパソコンの記録だけ。"""
+def load(settings: dict | None = None, log=print, areas=usage_log.H_NORMAL + usage_log.H_SHISAKU) -> dict:
+    """全員分の記録（シート＋このパソコンで送れていない分）。シートを読めなければこのパソコンの記録だけ。
+    共通の使用履歴を使うときは areas（区分）の行を読む。読めなければ例外（土台の使用履歴も読まないので、
+    このパソコンの記録だけでは避けきれない。作るのを止める）。"""
     settings = settings or config.load("settings.json")
+    if usage_log.enabled(settings):
+        migrate(settings, log=log)
+        try:
+            rows = usage_log.read(_client(settings), settings, areas, config.STATE_DIR, log=log)
+        except Exception as e:
+            raise RuntimeError(f"使用履歴（総合使用履歴）を読めませんでした：{e}。"
+                               "使った職種名・仕事内容を避けられないので、作るのをやめました。少し待ってからやり直してください") from e
+        old = [[usage_log.H_TOOL] + list(r) for r in (_load(PENDING) or [])]
+        return data_from_rows([r[1:] for r in rows + old])
     try:
         migrate(settings, log=log)
         ws = _worksheet(create=False)

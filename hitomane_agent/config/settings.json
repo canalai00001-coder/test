@@ -4,6 +4,10 @@
   "_spreadsheet_id_説明": "【AI用】ヒトマネ 求人原稿自動生成。原本は読まない・書かない。",
   "output_sheet_prefix": "ヒトマネ出力_",
   "service_account_file": "service_account.json",
+  "base_books": {"通常": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H通常_", "施策": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H施策_", "分類": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H分類_"},
+  "_base_books_説明": "原稿の材料を読む土台。空欄なら今までの土台3冊（＜土台＞・＜土台/施策用＞・＜ヒトマネ＞重め軽め職種分類）。総合土台から読むときは \"ID#頭の文字\"（例 \"1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H通常_\"）と書くと、その頭のシートだけを頭を外した名前で読む。総合土台を使うときは usage_log も必要。",
+  "usage_log": {"spreadsheet_id": "1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI", "sheet": "使用履歴"},
+  "_usage_log_説明": "Q-mate・ヒトマネ共通の使用履歴（AI原稿作成/総合使用履歴 1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI）。spreadsheet_id を入れると、使った職種名・仕事内容・勤務地をここに1行ずつ足し、ここから読んで避ける（土台の使用履歴は読まない・書かない）。空欄なら今までどおり土台の使用履歴を使う。",
   "login_spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4",
   "_login_spreadsheet_id_説明": "ログイン情報シートのあるスプレッドシート（Q-mate の通勤用と同じ）。",
   "accounts_sheets": ["ヒトマネログイン情報", "Q-mateログイン情報"],
@@ -21,8 +25,8 @@
   "_hitomane_説明": "poll_interval_ms ごとに「最新を表示する」を押して、取出・取込ファイル一覧の結果を待つ（1440回 × 5秒 = 2時間まで）。約35,000件の取り出しは28分半かかった（2026-11-16）。",
   "_update_説明": "操作画面の「更新」で最新の版を取り込む GitHub のリポジトリとブランチ。操作画面（app.bat）を開くたびに新しい版を確かめて自動で取り込み、開き直す（update.auto を false にすると止まる）。subdir の中身だけを上書きする（settings.local.json・service_account.json・state・output は残す）。",
   "update": {"repo": "canalai00001-coder/test", "branch": "claude/relaxed-clarke-nk8kc9", "subdir": "hitomane_agent"},
-  "_drive_backup_説明": "入稿した原稿の CSV を Google ドライブに保存する先。共有ドライブのフォルダの URL を folder に入れる（空欄なら保存しない）。保存先の中に年-月のフォルダを作って入れる。ツールの鍵 testcanal@qmate-512914.iam.gserviceaccount.com を共有ドライブのメンバー（コンテンツ管理者）にする。マイドライブには保存できない（鍵に保存容量が無い）。",
-  "drive_backup": {"folder": ""},
+  "_drive_backup_説明": "入稿した原稿の CSV を Google ドライブに保存する先。共有ドライブのフォルダの URL を folder に入れる（空欄なら保存しない）。保存先の中に年-月のフォルダを作って入れる。ツールの鍵 testcanal@qmate-512914.iam.gserviceaccount.com を共有ドライブのメンバー（コンテンツ管理者）にする。マイドライブには保存できない（鍵に保存容量が無い）。取り下げたときは、取り出した原稿（書き換える前の中身）と取り込んだ取り下げ用の CSV を ZIP にして takedown_folder（無ければ 保存先/取り下げた原稿）/年-月/ に置く（takedown_backup を false にすると置かない）。",
+  "drive_backup": {"folder": "https://drive.google.com/drive/folders/1NcQ3LAC1whs8s3bNYvt-e0w9rOEl8nuT"},
   "_csv_説明": "取り込む CSV の文字コードと改行。取り出した CSV（2026-11-16 の画面調査）と同じにする：Shift_JIS（cp932）・BOM なし・改行 CRLF（セルの中の改行も CRLF）・必要なときだけ \"\" で囲む。見出しは新FMT(テンプレ)の192列と同じ。",
   "csv": {"encoding": "cp932", "newline": "\r\n"}
 }

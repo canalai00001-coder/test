@@ -68,6 +68,28 @@ class TestTakedownCli(unittest.TestCase):
         self.assertIn("取り下げました", out)
         self.assertTrue((config.STATE_DIR / "takedown.json").exists())
 
+    def test_takedown_backup_goes_to_takedown_folder(self):
+        import zipfile
+        settings = config.load("settings.json")
+        sent = []
+        with mock.patch.dict(settings, {"drive_backup": {"folder": "XYZ"}}), \
+                mock.patch("hitomane_agent.drive_backup.backup",
+                           side_effect=lambda paths, s, **kw: sent.append((list(paths), kw)) or ["link"]):
+            code, out = self.run_cli("--yes")
+        self.assertEqual(code, 0, out)
+        (paths, kw), = sent
+        self.assertEqual(kw, {"subfolder": "取り下げた原稿"})
+        with zipfile.ZipFile(paths[0]) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["取り下げ_1.csv", "取り出し.csv"])
+            original = read_csv(zf.read("取り出し.csv"), "x")
+        self.assertIn("2026/10/01", [r["開始日"] for r in original.rows])  # 書き換える前の中身
+
+    def test_no_takedown_backup_when_folder_blank(self):
+        with mock.patch("hitomane_agent.drive_backup.backup") as b:
+            code, out = self.run_cli("--yes")
+        self.assertEqual(code, 0, out)
+        b.assert_not_called()
+
     def test_takedown_without_prepare_exports_first(self):
         code, out = self.run_cli("--yes")
         self.assertEqual(code, 0, out)
