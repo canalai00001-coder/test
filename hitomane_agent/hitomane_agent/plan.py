@@ -24,6 +24,14 @@ from . import config, generator, shisaku
 
 SHEET = "入稿予定表"
 LIST_SHEET = "_入稿予定表_プルダウン（自動生成・編集不要）"
+
+
+def configure(settings: dict) -> None:
+    """入稿予定表とプルダウン候補のシート名を settings.json の plan_sheet / plan_list_sheet にする
+    （Q-mate と同じブックに置くとき、Q-mate の「入稿予定表」と名前が重ならないように「ヒトマネ_入稿予定表」などにする）。"""
+    global SHEET, LIST_SHEET
+    SHEET = str(settings.get("plan_sheet") or "入稿予定表")
+    LIST_SHEET = str(settings.get("plan_list_sheet") or "_入稿予定表_プルダウン（自動生成・編集不要）")
 # 見出し（改行やかっこのあとは担当者向けの補足。読むときは名前だけを見る）
 HEADERS = ["実行日", "会社", "職種", "夜勤有無", "通勤/入寮", "雇用形態", "入稿ステータス",
            "作り方\n(空欄=通常)", "フォーマット\n(空欄=新FMT)",

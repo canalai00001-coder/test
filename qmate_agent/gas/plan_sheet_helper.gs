@@ -86,6 +86,12 @@ function qmatePlanCheckAll() {
 }
 
 function qmatePlanOnEdit(e) {
+  // ヒトマネの入稿予定表（同じブックの「ヒトマネ_入稿予定表」）なら、hitomane_plan_helper.gs の処理に回す
+  try {
+    if (typeof hmPlanOnEdit_ === 'function' && hmPlanOnEdit_(e)) return;
+  } catch (err) {
+    Logger.log('ヒトマネ入稿予定表の onEdit でエラー: ' + err.message);
+  }
   try {
     const sh = e.range.getSheet();
     if (sh.getName() !== QMATE_PLAN_SHEET_NAME) return;

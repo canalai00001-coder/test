@@ -1,7 +1,9 @@
 {
   "_説明": "ヒトマネ入稿ツールの設定。各自の値は settings.local.json に書く（同じ項目を上書きする。GitHub には上げない）。",
-  "spreadsheet_id": "1sDLw8aMXmkQi9Uy4fhQMf3g4GqKhh7fd8TJEIWe1DzA",
-  "_spreadsheet_id_説明": "【AI用】ヒトマネ 求人原稿自動生成。原本は読まない・書かない。",
+  "spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4",
+  "plan_sheet": "ヒトマネ_入稿予定表",
+  "plan_list_sheet": "_ヒトマネ_入稿予定表_プルダウン（自動生成・編集不要）",
+  "_spreadsheet_id_説明": "入稿予定表・ヒトマネ実行設定のあるブック。2026-12-11 から Q-mate と同じ【AI用】Q-mate 求人原稿自動生成（ヒトマネのシートは頭に「ヒトマネ_」）。予定表とプルダウン候補のシート名は plan_sheet / plan_list_sheet（空欄なら「入稿予定表」）。元の【AI用】ヒトマネ 求人原稿自動生成（1sDLw8…）は控えで、読まない・書かない。",
   "output_sheet_prefix": "ヒトマネ出力_",
   "service_account_file": "service_account.json",
   "base_books": {"通常": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H通常_", "施策": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H施策_", "分類": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H分類_"},

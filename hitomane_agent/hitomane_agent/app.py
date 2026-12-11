@@ -436,7 +436,7 @@ tr.today td{background:#fff8c5}.coname{display:inline-block;background:#ddf4ff;c
     <div id="sched">読み込んでいます…</div>
     <div class="row" style="margin-top:12px"><button class="btn primary" onclick="schedRun()">今日の行をすべて実行</button>
       <button class="btn" onclick="schedTest()">今日の行をすべてテスト</button><button class="btn" onclick="loadSched()">表を読み直す</button>
-      <button class="btn" onclick="start('/api/plan_sheet',{},'【AI用】ヒトマネに入稿予定表のシートを作ります（あれば見出しとプルダウンを整えます。入っている予定は消しません）。よろしいですか？')">入稿予定表を作る・整える</button></div></div>
+      <button class="btn" onclick="start('/api/plan_sheet',{},'入稿予定表のシートを作ります（あれば見出しとプルダウンを整えます。入っている予定は消しません）。よろしいですか？')">入稿予定表を作る・整える</button></div></div>
   <div class="card"><h2>予約リスト（ヒトマネ実行設定）</h2>
     <p class="note">【AI用】ヒトマネ 求人原稿自動生成 の「ヒトマネ実行設定」シートの予約を、GAS の「③予約リストを一括実行」と同じ作り方でツールが原稿にします。
     グループ番号（1-1, 1-2 …）が同じ行は1つの原稿にまとめます。<br>
@@ -745,6 +745,8 @@ def main() -> None:
     if "--no-auto-update" not in sys.argv and auto_update(App()):
         # 取り込んだ新しい版で開き直す（今動いているのは古い版のプログラムのため）
         sys.exit(subprocess.call([sys.executable, "-m", f"{__package__}.app", "--no-auto-update"]))
+    from . import plan
+    plan.configure(config.load("settings.json"))
     server = serve()
     try:
         server.serve_forever()

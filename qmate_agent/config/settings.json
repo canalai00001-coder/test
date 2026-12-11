@@ -45,7 +45,8 @@
       }
     },
     "入寮": {
-      "spreadsheet_id": "1f95vUf4SEPIbVwIkwrxRUID3reXgOj2i2n6wF7E06WA",
+      "spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4#Q入寮_",
+      "_spreadsheet_id_説明": "入寮の本体は 2026-12-11 から通勤と同じブックの「Q入寮_」で始まるシート（\"ID#頭の文字\"）。元の入寮のブック（1f95vU…）は控え。",
       "engine": "python",
       "base_spreadsheet_id": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q入寮_",
       "write_output_sheet": false,

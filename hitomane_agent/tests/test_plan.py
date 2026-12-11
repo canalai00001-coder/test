@@ -450,3 +450,17 @@ def _col_letter(i):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPlanSheetName(unittest.TestCase):
+    """Q-mate と同じブックに置くときは、予定表の名前を settings.json の plan_sheet で変えられる。"""
+    def tearDown(self):
+        plan.configure({})
+
+    def test_configure(self):
+        plan.configure({"plan_sheet": "ヒトマネ_入稿予定表",
+                        "plan_list_sheet": "_ヒトマネ_入稿予定表_プルダウン（自動生成・編集不要）"})
+        self.assertEqual(plan.SHEET, "ヒトマネ_入稿予定表")
+        self.assertEqual(plan.LIST_SHEET, "_ヒトマネ_入稿予定表_プルダウン（自動生成・編集不要）")
+        plan.configure({})
+        self.assertEqual(plan.SHEET, "入稿予定表")

@@ -153,3 +153,22 @@ class TestCombinedBase(unittest.TestCase):
             generator.read_title_usage({}, {}, "通勤", base=self.book("SOGO#Q通勤_"))
         with self.assertRaises(ValueError):
             self.book("SOGO#Q通勤_").write_usage("アカウント×職種名_使用履歴", [])
+
+    def test_main_book_with_prefix_uses_own_sheets(self):
+        """入寮の本体を Q-mate のブックに寄せたとき（"ID#Q入寮_"）、実行設定・出力シートは頭の付いた方だけを見る。"""
+        from qmate_agent import sheet
+        names = ["実行設定", "Q入寮_実行設定", "出力_通勤", "Q入寮_出力_入寮"]
+        wss = [SimpleNamespace(title=n, get_all_values=lambda value_render_option=None, n=n: [[n]]) for n in names]
+        added = []
+        s = sheet.Spreadsheet({"spreadsheet_id": "MAIN#Q入寮_", "service_account_file": "x",
+                               "config_sheet": "実行設定", "output_sheet_prefix": "出力_"})
+        s._book = SimpleNamespace(worksheets=lambda: wss, worksheet=lambda n: next(w for w in wss if w.title == n),
+                                  add_worksheet=lambda title, **kw: added.append(title) or SimpleNamespace(update=lambda *a, **k: None))
+        self.assertEqual(s.config_table(), [["Q入寮_実行設定"]])
+        self.assertEqual(s.output_sheet_names(), ["出力_入寮"])
+        self.assertEqual(s.manuscript("出力_入寮").name, "出力_入寮")
+        s.write_output_sheet("出力_新", [["a"]])
+        self.assertEqual(added, ["Q入寮_出力_新"])
+        plain = sheet.Spreadsheet({"spreadsheet_id": "MAIN", "service_account_file": "x", "output_sheet_prefix": "出力_"})
+        plain._book = s._book
+        self.assertEqual(plain.output_sheet_names(), ["出力_通勤"])

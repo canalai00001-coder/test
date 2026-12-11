@@ -915,6 +915,8 @@ def main(argv=None) -> int:
     db.set_defaults(func=cmd_drive_backup)
 
     args = ap.parse_args(argv)
+    from . import plan
+    plan.configure(config.load("settings.json"))
     for stream in (sys.stdout, sys.stderr):  # 画面（cp932）に出せない記号（▶ など）で止まらないように
         try:
             stream.reconfigure(errors="replace")

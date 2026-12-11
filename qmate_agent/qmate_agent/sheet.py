@@ -48,12 +48,22 @@ class Spreadsheet:
             self._book = _client(str(ROOT / self.settings["service_account_file"])).open_by_key(self.book_id)
         return self._book
 
+    def _real(self, name: str) -> str:
+        """ツールの言うシート名 → ブックでの名前（"ID#頭の文字" のときは頭を付ける）。"""
+        return self.sheet_prefix + name
+
+    def _ws(self, name: str):
+        return self.book.worksheet(self._real(name))
+
+    def _add_ws(self, name: str, **kw):
+        return self.book.add_worksheet(self._real(name), **kw)
+
     def output_sheet_names(self) -> list[str]:
-        prefix = self.settings["output_sheet_prefix"]
-        return [ws.title for ws in self.book.worksheets() if ws.title.startswith(prefix)]
+        prefix = self._real(self.settings["output_sheet_prefix"])
+        return [ws.title[len(self.sheet_prefix):] for ws in self.book.worksheets() if ws.title.startswith(prefix)]
 
     def manuscript(self, name: str) -> Manuscript:
-        return Manuscript(name, self.book.worksheet(name).get_all_values())
+        return Manuscript(name, self._ws(name).get_all_values())
 
     def inspection_verdicts(self) -> dict[str, str]:
         """検品シートの {シート名: 判定}。検品シートがなければ空。"""
@@ -61,7 +71,7 @@ class Spreadsheet:
 
         s = self.settings
         try:
-            table = self.book.worksheet(s["inspection_sheet"]).get_all_values()
+            table = self._ws(s["inspection_sheet"]).get_all_values()
         except gspread.WorksheetNotFound:
             return {}
         if not table:
@@ -76,7 +86,7 @@ class Spreadsheet:
         from gspread.utils import ValueRenderOption
 
         try:
-            ws = self.book.worksheet(sheet or self.settings["plan_sheet"])
+            ws = self._ws(sheet or self.settings["plan_sheet"])
         except gspread.WorksheetNotFound:
             return []
         return ws.get_all_values(value_render_option=ValueRenderOption.unformatted)
@@ -85,7 +95,7 @@ class Spreadsheet:
         """入稿予定表（sheet を渡せばそのシート）の「実行結果」列に結果を書く。列が無ければ見出しの右隣に作る。"""
         from gspread.utils import rowcol_to_a1
 
-        ws = self.book.worksheet(sheet or self.settings["plan_sheet"])
+        ws = self._ws(sheet or self.settings["plan_sheet"])
         head = [h.strip() for h in ws.row_values(1)]
         if "実行結果" in head:
             col = head.index("実行結果") + 1
@@ -100,7 +110,7 @@ class Spreadsheet:
 
         if not rows:
             return
-        ws = self.book.worksheet(sheet or self.settings["plan_sheet"])
+        ws = self._ws(sheet or self.settings["plan_sheet"])
         head = [h.strip() for h in ws.row_values(1)]
         if "実行結果" not in head:
             for r in rows:
@@ -113,7 +123,7 @@ class Spreadsheet:
         """実行設定の最後の予約行の下に1行足し、その行番号を返す。"""
         from .schedule import CONFIG_DATA_START_ROW
 
-        ws = self.book.worksheet(self.settings["config_sheet"])
+        ws = self._ws(self.settings["config_sheet"])
         table = ws.get_all_values()
         last = max([i for i, r in enumerate(table, start=1)
                     if i >= CONFIG_DATA_START_ROW and any(c.strip() for c in r[:6])], default=CONFIG_DATA_START_ROW - 1)
@@ -125,20 +135,20 @@ class Spreadsheet:
         """実行設定シート（書式を当てない値。作成日はシリアル値）。"""
         from gspread.utils import ValueRenderOption
 
-        return self.book.worksheet(self.settings["config_sheet"]).get_all_values(
+        return self._ws(self.settings["config_sheet"]).get_all_values(
             value_render_option=ValueRenderOption.unformatted)
 
     def pending_config_rows(self, status_col: int) -> list[int]:
         """実行設定で、予約が入っているのに実行状況が空欄の行（GAS が次に生成する行）の行番号。"""
         from .schedule import CONFIG_DATA_START_ROW
 
-        table = self.book.worksheet(self.settings["config_sheet"]).get_all_values()
+        table = self._ws(self.settings["config_sheet"]).get_all_values()
         return [i for i, r in enumerate(table, start=1)
                 if i >= CONFIG_DATA_START_ROW and any(c.strip() for c in r[:6])
                 and not (r[status_col - 1].strip() if len(r) >= status_col else "")]
 
     def config_status(self, row: int, col: int) -> str:
-        return (self.book.worksheet(self.settings["config_sheet"]).cell(row, col).value or "").strip()
+        return (self._ws(self.settings["config_sheet"]).cell(row, col).value or "").strip()
 
     def sources(self) -> list:
         """原稿の生成用：[(シート名, 値を読む関数)]。中身は必要になったときだけ読む（書式を当てない値）。"""
@@ -162,7 +172,7 @@ class Spreadsheet:
         from gspread.utils import ValueRenderOption
 
         try:
-            values = self.book.worksheet(self.sheet_prefix + sheet).get_all_values(
+            values = self._ws(sheet).get_all_values(
                 value_render_option=ValueRenderOption.unformatted)
         except gspread.WorksheetNotFound:
             return []
@@ -175,9 +185,9 @@ class Spreadsheet:
         if self.sheet_prefix:
             raise ValueError("総合土台には使用履歴を書きません（settings.json の usage_log を設定してください）")
         try:
-            ws = self.book.worksheet(sheet)
+            ws = self._ws(sheet)
         except gspread.WorksheetNotFound:
-            ws = self.book.add_worksheet(sheet, rows=max(len(rows) + 10, 100), cols=8)
+            ws = self._add_ws(sheet, rows=max(len(rows) + 10, 100), cols=8)
             ws.update([["会社名(アカウント)", "職種番号(カテゴリ)", "職種名", "累計使用回数", "累計原稿数", "直近使用日",
                         "直近生成件数", "直近勤務地件数"]], "A1")
         clean = [[int(v) if isinstance(v, float) and v.is_integer() else v for v in r] for r in rows]
@@ -190,7 +200,7 @@ class Spreadsheet:
         from gspread.utils import ValueRenderOption
 
         try:
-            ws = self.book.worksheet(self.sheet_prefix + sheet)
+            ws = self._ws(sheet)
         except gspread.WorksheetNotFound:
             return None
         return ws.get_all_values(value_render_option=ValueRenderOption.unformatted)
@@ -198,7 +208,7 @@ class Spreadsheet:
     def create_table_sheet(self, sheet: str, rows: list[list], note: list[list] | None = None) -> None:
         """見出し＋行のシートを作る（給与設定シートなど）。note は右側に書く説明。"""
         width = max(len(r) for r in rows)
-        ws = self.book.add_worksheet(sheet, rows=max(len(rows) + 50, 100), cols=width + 3)
+        ws = self._add_ws(sheet, rows=max(len(rows) + 50, 100), cols=width + 3)
         ws.update(rows, "A1", value_input_option="RAW")
         if note:
             from gspread.utils import rowcol_to_a1
@@ -208,7 +218,7 @@ class Spreadsheet:
 
     def write_output_sheet(self, name: str, table: list[list]) -> None:
         """生成した原稿を「出力_…」シートとしても残す（GAS で作ったときと同じ見た目にしたいとき）。"""
-        ws = self.book.add_worksheet(name, rows=len(table) + 1, cols=len(table[0]))
+        ws = self._add_ws(name, rows=len(table) + 1, cols=len(table[0]))
         for i in range(0, len(table), 2000):
             ws.update(table[i:i + 2000], f"A{i + 1}", value_input_option="RAW")
 
@@ -218,10 +228,10 @@ class Spreadsheet:
 
         name = self.settings["result_sheet"]
         try:
-            ws = self.book.worksheet(name)
+            ws = self._ws(name)
             ws.clear()
         except gspread.WorksheetNotFound:
-            ws = self.book.add_worksheet(name, rows=max(len(rows) + 10, 100), cols=10)
+            ws = self._add_ws(name, rows=max(len(rows) + 10, 100), cols=10)
         ws.update(rows, "A1", value_input_option="RAW")
 
 
