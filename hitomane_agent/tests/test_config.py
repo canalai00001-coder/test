@@ -23,7 +23,8 @@ class TestConfig(unittest.TestCase):
             self.assertIn(k, s)
         for k in ("base_url", "timeout_ms", "poll_interval_ms", "export_poll_times"):
             self.assertIn(k, s["hitomane"])
-        self.assertEqual(s["spreadsheet_id"], "1sDLw8aMXmkQi9Uy4fhQMf3g4GqKhh7fd8TJEIWe1DzA")
+        self.assertEqual(s["spreadsheet_id"], "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4")  # 2026-12-11 から Q-mate と同じブック
+        self.assertEqual(s["plan_sheet"], "ヒトマネ_入稿予定表")
         self.assertEqual(s["hitomane"]["base_url"], "https://kanri.hitomgr.jp/m66w/")
         self.assertEqual(s["login_company"], "ヒトマネ")
 
