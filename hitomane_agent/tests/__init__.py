@@ -23,6 +23,7 @@ import json as _json
 _s = _json.loads((_tmp / "config" / "settings.json").read_text(encoding="utf-8"))
 _s["drive_backup"] = {"folder": ""}
 _s["usage_log"] = {"spreadsheet_id": ""}  # 共通の使用履歴（本物）にも書かない。使う試験は設定を差し替える
+_s["location_rules"] = {"spreadsheet_id": ""}  # 勤務地ルール（本物）も読まない
 (_tmp / "config" / "settings.json").write_text(_json.dumps(_s, ensure_ascii=False), encoding="utf-8")
 config.CONFIG_DIR = _tmp / "config"
 config.STATE_DIR = _tmp / "state"

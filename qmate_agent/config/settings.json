@@ -20,6 +20,8 @@
   "schedule_default_commute": "通勤",
   "_standby_book_説明": "入稿予定表のスタンバイキーワードが空欄のとき、このブックのシートの A列2行目以下から1つ選ぶ（通勤・入寮とも。前後の＜＞は外す）。入稿予定表のプルダウンも同じ候補（gas/plan_sheet_helper.gs）。読めなければ土台の候補から選ぶ。",
   "usage_log": {"spreadsheet_id": "1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI", "sheet": "使用履歴"},
+  "location_rules": {"spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4", "sheet": "勤務地ルール"},
+  "_location_rules_説明": "会社・期間ごとの勤務地の決まり（作らない／この勤務地だけ）を書くシート。【AI用】Q-mate のブックの「勤務地ルール」。Q-mate・ヒトマネ共通。土台の NG 勤務地で外したあとに当てはめる。空欄なら使わない。読めないときは作るのを止める。",
   "_usage_log_説明": "Q-mate・ヒトマネ共通の使用履歴（AI原稿作成/総合使用履歴 1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI）。spreadsheet_id を入れると、使った職種名・仕事内容・勤務地をここに1行ずつ足し、ここから読んで避ける（土台の使用履歴は読まない・書かない）。空欄なら今までどおり土台の使用履歴を使う。",
   "standby_book": {"spreadsheet_id": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ", "sheet": "スタンバイタイトル"},
   "schedule_targets": {

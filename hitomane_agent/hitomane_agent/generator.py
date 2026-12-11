@@ -201,6 +201,7 @@ class Bank:
     companies: dict = field(default_factory=dict)
     locations: list = field(default_factory=list)
     ng_by_company: dict = field(default_factory=dict)
+    location_rules: list | None = None  # 勤務地ルール（location_rules.Rule）。None なら最初に使うときに読む
     salary_patterns: dict = field(default_factory=dict)
     images_by_category: dict = field(default_factory=dict)
     image_category_by_job_category: dict = field(default_factory=dict)
@@ -533,18 +534,40 @@ def part_keys(bank: Bank) -> dict:  # hmResolvePartKeys_（新FMT で使うも�
             "apply": _find_parts_key(bank, "応募方法"), "pr": _find_parts_key(bank, "PR")}
 
 
-def usable_locations(bank: Bank, company: str) -> list[dict]:
+def usable_locations(bank: Bank, company: str, commute: str = "") -> list[dict]:
+    """NG エリアを除き、勤務地ルール（【AI用】Q-mate のブックの「勤務地ルール」。今日有効なもの）を当てはめた勤務地。"""
     ng = bank.ng_by_company.get(company)
     if ng is None:
         short = next((k for k in bank.ng_by_company if k in company), None)
         ng = bank.ng_by_company[short] if short else []
-    return [loc for loc in bank.locations
+    locs = [loc for loc in bank.locations
             if not any(n == loc["pref"] or n == loc["pref"] + loc["city"] or n in loc["pref"] + loc["city"] for n in ng)]
+    if not locs:
+        return locs
+    from . import config, location_rules
+    if bank.location_rules is None:
+        bank.location_rules = location_rules.load(config.load("settings.json"), "ヒトマネ")
+    if not bank.location_rules:
+        return locs
+    try:
+        locs, notes = location_rules.apply(bank.location_rules, locs, company, commute,
+                                           key=lambda loc: (loc["pref"], loc["city"]))
+    except ValueError as e:
+        raise GenerateError(str(e)) from e
+    noted = _RULE_NOTED.setdefault(id(bank), set())
+    for n in notes:  # 同じ会社で何度も呼ばれるので、1回だけ知らせる
+        if (company, commute, n) not in noted:
+            noted.add((company, commute, n))
+            print(f"{company}：{n}")
+    return locs
+
+
+_RULE_NOTED: dict = {}
 
 
 def target_count(bank: Bank, t: Target) -> int:
     """原稿数（空欄なら NG エリアを除いた勤務地の数）。募集番号の引き継ぎを計算するのに使う。"""
-    return len(usable_locations(bank, t.company)) if t.count is None else int(t.count)
+    return len(usable_locations(bank, t.company, t.commute)) if t.count is None else int(t.count)
 
 
 @dataclass
@@ -613,7 +636,7 @@ def generate_batch(bank: Bank, t: Target, entry_prefix: str, title_start: int, u
     company = bank.companies.get(t.company)
     if company is None:
         raise GenerateError(f"会社「{t.company}」が会社情報マスターに見つかりません")
-    locations = usable_locations(bank, t.company)
+    locations = usable_locations(bank, t.company, t.commute)
     if not locations:
         raise GenerateError("使用できる勤務地がありません(NGエリアで全件除外された可能性があります)")
     shuffled = locations[:]

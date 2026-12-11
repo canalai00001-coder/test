@@ -88,6 +88,7 @@ class Bank:
     companies: dict = field(default_factory=dict)
     locations: list = field(default_factory=list)        # [(都道府県, 市区町村)]
     ng_by_company: dict = field(default_factory=dict)
+    location_rules: list = field(default_factory=list)  # 勤務地ルール（location_rules.Rule。run で読む）
     fixed_template: dict = field(default_factory=dict)
     images_by_category: dict = field(default_factory=dict)
     image_category_by_job: dict = field(default_factory=dict)
@@ -666,6 +667,11 @@ class Generator:
                      if not any(n == l[0] or n == l[0] + l[1] or n in l[0] + l[1] for n in ng)]
         if not locations:
             raise ValueError("使用できる勤務地がありません(NGエリアで全件除外された可能性があります)")
+        if bank.location_rules:  # 勤務地ルール（会社・期間ごとの「作らない」「この勤務地だけ」）
+            from . import location_rules
+            locations, notes = location_rules.apply(bank.location_rules, locations, req.company, req.commute,
+                                                    self.now.date())
+            warnings.extend(notes)
         target = len(locations) if req.count is None else req.count
         if max_count is not None and target > max_count:
             warnings.append(f"⚠️カテゴリ「{req.category}」({req.company})は上限に近づいたため、{target}件→{max_count}件に減らしました")
@@ -1107,6 +1113,8 @@ def run(settings: dict, target: dict, req: Request, *, record_usage: bool = True
                      dorm=req.commute == "入寮" if dorm is None else dorm, company=req.company)
     for name in bank.company_sheets:
         log(f"{req.company} 専用の「{name}」を、キャッチコピー・応募資格・待遇などに使います")
+    from . import location_rules
+    bank.location_rules = location_rules.load(settings, "Q-mate", log=log)
     commute = ("入寮" if dorm else "通勤") if dorm is not None else req.commute
     usage = read_title_usage(settings, target, commute, base=base, log=log)
     gen = Generator(bank, usage, rng=rng)

@@ -258,7 +258,7 @@ def salary_picker(bank: g.Bank, pattern: str, count: int, rnd: random.Random):  
 
 def usable_locations(bank: g.Bank, t: g.Target) -> list[dict]:
     """NG エリアを除いてから、勤務地_都道府県・勤務地_市区町村で絞る。"""
-    locs = g.usable_locations(bank, t.company)
+    locs = g.usable_locations(bank, t.company, t.commute)
     if not locs:
         raise g.GenerateError("使用できる勤務地がありません(NGエリアで全件除外された可能性があります)")
     if t.pref:

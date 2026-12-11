@@ -9,6 +9,8 @@
   "base_books": {"通常": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H通常_", "施策": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H施策_", "分類": "1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H分類_"},
   "_base_books_説明": "原稿の材料を読む土台。空欄なら今までの土台3冊（＜土台＞・＜土台/施策用＞・＜ヒトマネ＞重め軽め職種分類）。総合土台から読むときは \"ID#頭の文字\"（例 \"1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#H通常_\"）と書くと、その頭のシートだけを頭を外した名前で読む。総合土台を使うときは usage_log も必要。",
   "usage_log": {"spreadsheet_id": "1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI", "sheet": "使用履歴"},
+  "location_rules": {"spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4", "sheet": "勤務地ルール"},
+  "_location_rules_説明": "会社・期間ごとの勤務地の決まり（作らない／この勤務地だけ）を書くシート。【AI用】Q-mate のブックの「勤務地ルール」。Q-mate・ヒトマネ共通。土台の NG 勤務地で外したあとに当てはめる。空欄なら使わない。読めないときは作るのを止める。",
   "_usage_log_説明": "Q-mate・ヒトマネ共通の使用履歴（AI原稿作成/総合使用履歴 1LqlDUzmC5jP03ZJu8s7PsqCRSWsEyl850UxekhXvcuI）。spreadsheet_id を入れると、使った職種名・仕事内容・勤務地をここに1行ずつ足し、ここから読んで避ける（土台の使用履歴は読まない・書かない）。空欄なら今までどおり土台の使用履歴を使う。",
   "login_spreadsheet_id": "1nPk9AG7wePhszTO4bcN8Rs_gFNJKjlj0YAFanz9ggK4",
   "_login_spreadsheet_id_説明": "ログイン情報シートのあるスプレッドシート（Q-mate の通勤用と同じ）。",
