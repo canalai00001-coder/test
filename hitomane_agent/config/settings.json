@@ -26,7 +26,8 @@
   "_update_説明": "操作画面の「更新」で最新の版を取り込む GitHub のリポジトリとブランチ。操作画面（app.bat）を開くたびに新しい版を確かめて自動で取り込み、開き直す（update.auto を false にすると止まる）。subdir の中身だけを上書きする（settings.local.json・service_account.json・state・output は残す）。",
   "update": {"repo": "canalai00001-coder/test", "branch": "claude/relaxed-clarke-nk8kc9", "subdir": "hitomane_agent"},
   "_drive_backup_説明": "入稿した原稿の CSV を Google ドライブに保存する先。共有ドライブのフォルダの URL を folder に入れる（空欄なら保存しない）。保存先の中に年-月のフォルダを作って入れる。ツールの鍵 testcanal@qmate-512914.iam.gserviceaccount.com を共有ドライブのメンバー（コンテンツ管理者）にする。マイドライブには保存できない（鍵に保存容量が無い）。取り下げたときは、取り出した原稿（書き換える前の中身）と取り込んだ取り下げ用の CSV を ZIP にして takedown_folder（無ければ 保存先/取り下げた原稿）/年-月/ に置く（takedown_backup を false にすると置かない）。",
-  "drive_backup": {"folder": "https://drive.google.com/drive/folders/1NcQ3LAC1whs8s3bNYvt-e0w9rOEl8nuT"},
+  "drive_backup": {"folder": "https://drive.google.com/drive/folders/1KtXsiLw2hnX4CTlzg1fZIaf6mj4HfKhV",
+                   "takedown_folder": "https://drive.google.com/drive/folders/1ahjdSHL_ut0B8ATIJBWf92EY24SqBQVS"},
   "_csv_説明": "取り込む CSV の文字コードと改行。取り出した CSV（2026-11-16 の画面調査）と同じにする：Shift_JIS（cp932）・BOM なし・改行 CRLF（セルの中の改行も CRLF）・必要なときだけ \"\" で囲む。見出しは新FMT(テンプレ)の192列と同じ。",
   "csv": {"encoding": "cp932", "newline": "\r\n"}
 }
