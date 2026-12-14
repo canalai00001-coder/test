@@ -148,7 +148,7 @@ class FakeBook:
         return self.pending
 
     def plan_table(self, sheet=None):
-        return self.takedown_plan if sheet == "Q-mate_取り下げ予定表" else self.plan
+        return self.takedown_plan if sheet == "Q-mate_ステータス変更" else self.plan
 
     def append_config_row(self, values):
         self.appended.append(values)
@@ -161,7 +161,7 @@ class FakeBook:
         return self.status
 
     def write_plan_result(self, row, text, sheet=None):
-        (self.takedown_results if sheet == "Q-mate_取り下げ予定表" else self.results)[row] = text
+        (self.takedown_results if sheet == "Q-mate_ステータス変更" else self.results)[row] = text
 
 
 class TestScheduleCommand(unittest.TestCase):

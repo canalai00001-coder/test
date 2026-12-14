@@ -244,3 +244,66 @@ class TestKeepMemo(unittest.TestCase):
         self.assertEqual([r.keep_memo for r in rows], ["-1001-\n-1002-", ""])
         self.assertTrue(rows[0].key.endswith("-1001-\n-1002-"))
         self.assertEqual(rows[1].key.count("|"), 7)  # 残すメモが無い行の key は前と同じ
+
+
+class TestStatusChangeInOneSheet(unittest.TestCase):
+    """ステータス変更シート（取り下げ予定表とまとめた1枚）：変更後ステータスで削除か変更かを分ける（2026-12-14）。"""
+
+    def test_plan_reads_to_status(self):
+        from qmate_agent import schedule as sc
+        table = [["実行日", "会社", "作成日から", "作成日まで", "メモに含む文字", "対象ステータス", "残すメモ", "変更後ステータス"],
+                 ["2026/12/14", "A社", "", "", "", "", "", "削除"],
+                 ["2026/12/14", "A社", "", "", "-1001-", "公開", "", "終了"],
+                 ["2026/12/14", "A社", "", "", "", "", "", ""]]
+        rows = sc.read_takedown_plan(table, date(2026, 12, 14))
+        self.assertEqual([(r.to_status, r.is_delete) for r in rows], [("削除", True), ("終了", False), ("", False)])
+        self.assertEqual(rows[0].problem(), "")
+        self.assertEqual(rows[1].problem(), "")
+        self.assertIn("変更後ステータス", rows[2].problem())
+        self.assertNotEqual(rows[0].key, rows[1].key)
+        # 列の無い古いシートは削除として読む（key も前と同じ）
+        old = sc.read_takedown_plan([table[0][:7], table[1][:7]], date(2026, 12, 14))
+        self.assertTrue(old[0].is_delete)
+        self.assertEqual(old[0].key.count("|"), 7)
+
+    def test_run_changes_status_and_keeps_content(self):
+        import csv
+        from types import SimpleNamespace
+        from unittest import mock
+        from qmate_agent import config
+        tmp = Path(tempfile.mkdtemp())
+        sent = []
+
+        class Up:
+            def __init__(self, *a, **k):
+                pass
+
+            def export_template(self, status, path, memo="", log=print):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "w", encoding="utf-8-sig", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(["UID", "更新種別", "ステータス", "メモ", "仕事内容"])
+                    w.writerow(["1", "", "公開", "-1001-", "中身1"])
+                    w.writerow(["2", "", "終了", "-1001-", "中身2"])   # すでに終了
+                    w.writerow(["3", "", "公開", "-1002-", "中身3"])   # メモが合わない
+                return path
+
+            def upload(self, path, label):
+                sent.append(path)
+                return SimpleNamespace(ok=True, message="")
+        settings = {"takedown": {"export_status": "公開", "update_type": "削除", "status": "終了", "slim_csv": True},
+                    "status_change": {"update_type": "更新", "export_status": "全てのステータス"},
+                    "csv": {"encoding": "utf-8", "newline": "\r\n"}}
+        with mock.patch.object(config, "STATE_DIR", tmp / "state"), \
+                mock.patch("qmate_agent.accounts.qmate_config", return_value={}), \
+                mock.patch("qmate_agent.uploader.QmateUploader", Up):
+            res = takedown.run("A社", settings, tmp, log=lambda *a: None, memo="-1001-", to_status="終了")
+        self.assertEqual((res["count"], res["to"]), (1, "終了"))
+        with open(sent[0], encoding="utf-8", newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[1], ["1", "更新", "終了", "-1001-", "中身1"])  # 中身はそのまま（slim にしない）
+        self.assertNotIn("backup", res)
+
+    def test_unknown_status_stops(self):
+        with self.assertRaisesRegex(RuntimeError, "読めません"):
+            takedown.run("A社", {"takedown": {}}, Path(tempfile.mkdtemp()), to_status="公開中")

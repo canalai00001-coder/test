@@ -277,7 +277,7 @@ class App:
         return f"取り下げ：{c['company']}・{cond.describe()}（{p['rows']}件）", args + ["--yes"]
 
     def sheet_ops(self) -> dict:
-        """ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更の行（無いシートは exists=False）。"""
+        """ヒトマネ_ステータス変更の行（シートが無ければ exists=False）。"""
         import gspread
 
         from . import sheet_ops
@@ -285,38 +285,26 @@ class App:
         ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
         today = datetime.now().date()
         finished = sheet_ops.done()
-        out = {"today": f"{today:%Y/%m/%d}"}
+        try:
+            rows = sheet_ops.read_plan(ai.worksheet(sheet_ops.SHEET).get_all_values(), today)
+        except gspread.WorksheetNotFound:
+            return {"today": f"{today:%Y/%m/%d}", "exists": False, "sheet": sheet_ops.SHEET, "rows": []}
         d = lambda v: f"{v:%Y/%m/%d}" if v else ""
-        for key, sheet, read in (("takedown", sheet_ops.TAKEDOWN_SHEET, sheet_ops.read_takedown_plan),
-                                 ("status", sheet_ops.STATUS_SHEET, sheet_ops.read_status_plan)):
-            try:
-                rows = read(ai.worksheet(sheet).get_all_values(), today)
-            except gspread.WorksheetNotFound:
-                out[key] = {"exists": False, "sheet": sheet, "rows": []}
-                continue
-            items = []
-            for r in rows:
-                what = (f"掲載開始日 {d(r.start_from)}〜{d(r.start_to)}" + (f"・残すメモ「{'、'.join(r.keep)}」" if r.keep else "")
-                        if key == "takedown" else
-                        f"メモに「{'、'.join(r.memos)}」→ {r.to_status}"
-                        + (f"・掲載開始日 {d(r.start_from)}〜{d(r.start_to)}" if r.start_from or r.start_to else ""))
-                items.append({"row": r.row, "date": d(r.run_date) or "（日付なし）", "today": r.run_date == today,
-                              "company": r.company, "what": what, "result": r.result,
-                              "done": r.key in finished, "problem": r.problem() or ""})
-            out[key] = {"exists": True, "sheet": sheet, "rows": items}
-        return out
+        return {"today": f"{today:%Y/%m/%d}", "exists": True, "sheet": sheet_ops.SHEET,
+                "rows": [{"row": r.row, "date": d(r.run_date) or "（日付なし）", "today": r.run_date == today,
+                          "company": r.company, "from": d(r.start_from), "to": d(r.start_to),
+                          "memos": "、".join(r.memos), "keep": "、".join(r.keep), "change": r.to_status,
+                          "result": r.result, "done": r.key in finished, "problem": r.problem() or ""}
+                         for r in rows]}
 
     def sheet_ops_args(self, body: dict) -> tuple[str, list[str]]:
         from . import sheet_ops
         args = ["sheet-ops", "--yes"]
-        if body.get("takedown_row"):
-            args += ["--takedown-row", str(int(body["takedown_row"]))]
-            what = f"{sheet_ops.TAKEDOWN_SHEET} {int(body['takedown_row'])}行目"
-        elif body.get("status_row"):
-            args += ["--status-row", str(int(body["status_row"]))]
-            what = f"{sheet_ops.STATUS_SHEET} {int(body['status_row'])}行目"
+        if body.get("row"):
+            args += ["--row", str(int(body["row"]))]
+            what = f"{sheet_ops.SHEET} {int(body['row'])}行目"
         else:
-            what = "取り下げ予定表・ステータス変更の今日の行"
+            what = f"{sheet_ops.SHEET}の今日の行"
         if body.get("dry_run"):
             args.append("--dry-run")
         return f"{what}を{'確認' if body.get('dry_run') else '実行'}", args
@@ -509,14 +497,15 @@ tr.today td{background:#fff8c5}.coname{display:inline-block;background:#ddf4ff;c
     <div id="gens">読み込んでいます…</div></div>
 </section>
 <section id="takedown">
-  <div class="card"><h2>予定表からの取り下げ・ステータス変更</h2>
-    <p class="note">ブックの「<span id="so_td_name">ヒトマネ_取り下げ予定表</span>」「<span id="so_st_name">ヒトマネ_ステータス変更</span>」の行です（Q-mate の Q-mate_取り下げ予定表・Q-mate_ステータス変更 と同じ形）。黄色の行が今日の行です。<br>
-    取り下げ：掲載開始日が期間内の掲載中の原稿を、開始日・終了日を2年前・非掲載にします（残すメモを含む原稿は残します）。<br>
-    ステータス変更：メモに指定の文字を含む原稿を「掲載」か「非掲載」にします（日付は変えないので戻せます。掲載に戻すとき、終了日が過ぎていれば開始日を今日・終了日を1年後にします）。<br>
+  <div class="card"><h2>ステータス変更（取り下げ・非掲載・掲載）</h2>
+    <p class="note">ブックの「<span id="so_name">ヒトマネ_ステータス変更</span>」の行です（Q-mate の Q-mate_ステータス変更 と同じ形）。黄色の行が今日の行です。<br>
+    1行で、どの原稿を（会社・掲載開始日の期間・メモに含む文字・残すメモ）どうするか（変更後ステータス）を決めます。<br>
+    <b class="ng">取り下げ</b>：開始日・終了日を2年前・非掲載にします（放っておくと削除扱いになり、元に戻せません）。<br>
+    非掲載／掲載：ステータスだけを変えます（日付は変えないので戻せます。掲載に戻すとき、終了日が過ぎていれば開始日を今日・終了日を1年後にします）。<br>
     会社は、上の「会社」ではなく行の「会社」に入れます。</p>
     <div id="so_list">読み込んでいます…</div>
-    <div class="row"><button class="btn" onclick="soRun(null,null,true)">今日の行を確認だけ（ヒトマネは変えない）</button><button class="btn danger" onclick="soRun(null,null,false)">今日の行を実行</button>
-      <button class="btn" onclick="loadSheetOps()">読み直す</button><button class="btn" onclick="start('/api/ops_sheets',{},'取り下げ予定表とステータス変更のシートを作ります（あれば見出しを整えます。入っている行は消しません）。よろしいですか？')">シートを作る・整える</button></div></div>
+    <div class="row"><button class="btn" onclick="soRun(null,true)">今日の行を確認だけ（ヒトマネは変えない）</button><button class="btn danger" onclick="soRun(null,false)">今日の行を実行</button>
+      <button class="btn" onclick="loadSheetOps()">読み直す</button><button class="btn" onclick="start('/api/ops_sheets',{},'ステータス変更のシートを作ります（あれば見出しを整えます。入っている行は消しません）。よろしいですか？')">シートを作る・整える</button></div></div>
   <div class="card"><h2>原稿の取り下げ <span class="coname co_name"></span></h2>
     <p class="note">上で選んだ会社の、掲載開始日がこの期間の掲載中の原稿を取り下げます（開始日・終了日を2年前、ステータスを非掲載にして取り込み直します）。<br>
     先に「確認だけ」で件数を見てから、「取り下げる」を押してください。「取り下げる」は、今日・同じ会社・同じ期間の「確認だけ」のファイルを使います。</p>
@@ -630,15 +619,17 @@ async function upload(name,b,gen=false,planCo=""){if(!needCo())return;const co=C
    await start("/api/upload",{name,company:co,generated:gen},msg)}catch(e){alert("確認できませんでした："+e.message)}finally{loadSheets();loadGens();loadCompanies()}}
 
 const tBody=()=>({from:t_from.value.trim(),to:t_to.value.trim(),keep:t_keep.value.trim(),company:CO()});
-function soTable(d,kind){if(!d.exists)return `<p class="note">「${esc(d.sheet)}」シートはまだありません（「シートを作る・整える」で作れます）</p>`;
+let SO=[];
+function soTable(d){if(!d.exists)return `<p class="note">「${esc(d.sheet)}」シートはまだありません（「シートを作る・整える」で作れます）</p>`;
   if(!d.rows.length)return `<p class="note">「${esc(d.sheet)}」に行がありません</p>`;
-  return `<h3>${esc(d.sheet)}</h3><table><tr><th>行</th><th>実行日</th><th>会社</th><th>内容</th><th>実行結果</th><th></th></tr>`+d.rows.map(r=>`<tr style="${r.today?"background:#fff8d6":""}"><td>${r.row}</td><td>${esc(r.date)}</td><td>${esc(r.company)}</td>
-   <td>${esc(r.what)}${r.problem?`<br><span class="ng">${esc(r.problem)}</span>`:""}</td><td>${esc(r.result)}${r.done?' <span class="ok">（このPCで実行済み）</span>':""}</td>
-   <td><button class="btn" onclick="soRun('${kind}',${r.row},true)">確認だけ</button> <button class="btn danger" onclick="soRun('${kind}',${r.row},false)">実行</button></td></tr>`).join("")+"</table>"}
-async function loadSheetOps(){so_list.textContent="読み込んでいます…";try{const d=await api("/api/sheet_ops");so_td_name.textContent=d.takedown.sheet;so_st_name.textContent=d.status.sheet;
-  so_list.innerHTML=soTable(d.takedown,"takedown")+soTable(d.status,"status")}catch(e){so_list.innerHTML=`<span class="ng">${esc(e.message)}</span>`}}
-function soRun(kind,row,dry){const b={dry_run:dry};if(kind)b[kind+"_row"]=row;const what=row?`${kind==="takedown"?"取り下げ予定表":"ステータス変更"} ${row}行目`:"取り下げ予定表・ステータス変更の今日の行";
-  start("/api/sheet_ops",b,dry?`${what}を確認します（取り出して件数を見るだけで、ヒトマネは変えません）。よろしいですか？`:`${what}を実行します。\nヒトマネの原稿を書き換えます（取り下げた原稿は、放っておくと削除扱いになります）。よろしいですか？`)}
+  return `<table><tr><th>行</th><th>実行日</th><th>会社</th><th>掲載開始日</th><th>メモに含む文字</th><th>残すメモ</th><th>変更後ステータス</th><th>実行結果</th><th></th></tr>`+d.rows.map(r=>`<tr style="${r.today?"background:#fff8d6":""}"><td>${r.row}</td><td>${esc(r.date)}</td><td>${esc(r.company)}</td>
+   <td>${r.from||r.to?esc(r.from)+"〜"+esc(r.to):"全期間"}</td><td>${esc(r.memos)||"すべて"}</td><td>${esc(r.keep)}</td>
+   <td>${r.change==="取り下げ"?'<b class="ng">取り下げ</b>':esc(r.change)}${r.problem?`<br><span class="ng">${esc(r.problem)}</span>`:""}</td><td>${esc(r.result)}${r.done?' <span class="ok">（このPCで実行済み）</span>':""}</td>
+   <td><button class="btn" onclick="soRun(${r.row},true)">確認だけ</button> <button class="btn danger" onclick="soRun(${r.row},false)">実行</button></td></tr>`).join("")+"</table>"}
+async function loadSheetOps(){so_list.textContent="読み込んでいます…";try{const d=await api("/api/sheet_ops");so_name.textContent=d.sheet;SO=d.rows;so_list.innerHTML=soTable(d)}catch(e){so_list.innerHTML=`<span class="ng">${esc(e.message)}</span>`}}
+function soRun(row,dry){const b={dry_run:dry};if(row)b.row=row;const what=row?`ステータス変更 ${row}行目`:"ステータス変更の今日の行";
+  const td=SO.some(r=>(row?r.row===row:r.today&&!r.done)&&r.change==="取り下げ");
+  start("/api/sheet_ops",b,dry?`${what}を確認します（取り出して件数を見るだけで、ヒトマネは変えません）。よろしいですか？`:`${what}を実行します。\nヒトマネの原稿を書き換えます。`+(td?"取り下げの行は元に戻せません。":"")+"よろしいですか？")}
 t_dry.onclick=()=>{if(!needCo())return;const b=tBody();if(!b.from||!b.to)return alert("掲載開始日の期間を入れてください");start("/api/takedown",{...b,prepare_only:true})};
 t_run.onclick=async()=>{if(!needCo())return;const b=tBody();if(!b.from||!b.to)return alert("掲載開始日の期間を入れてください");
   try{const p=await post("/api/takedown",{...b,preview:true});
@@ -769,7 +760,7 @@ def make_handler(app: App):
                     return self._send(200, app.run(*app.sheet_ops_args(body)))
                 if u.path == "/api/ops_sheets":
                     from . import sheet_ops
-                    return self._send(200, app.run(f"{sheet_ops.TAKEDOWN_SHEET}・{sheet_ops.STATUS_SHEET}を作る・整える", ["ops-sheets"]))
+                    return self._send(200, app.run(f"{sheet_ops.SHEET}を作る・整える", ["ops-sheets"]))
                 if u.path == "/api/update/github":
                     return self._send(200, app.update_from_github())
             except Exception as e:

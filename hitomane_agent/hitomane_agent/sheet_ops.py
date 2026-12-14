@@ -1,10 +1,11 @@
-"""「ヒトマネ_取り下げ予定表」と「ヒトマネ_ステータス変更」のシート（Q-mate の Q-mate_取り下げ予定表・
-Q-mate_ステータス変更 と同じ形）。行を読む・シートを作る・実行済みを覚える。実行は __main__.cmd_sheet_ops。
+"""「ヒトマネ_ステータス変更」シート（Q-mate の Q-mate_ステータス変更 と同じ形。取り下げもここで行う）。
+行を読む・シートを作る・実行済みを覚える。実行は __main__.cmd_sheet_ops。
 
-- 取り下げ予定表：実行日に、その会社の掲載開始日が期間内の掲載中の原稿を取り下げる（takedown.rewrite と同じ。
-  開始日・終了日を2年前・非掲載）。「残すメモ」の文字をメモに含む原稿は残す。
-- ステータス変更：実行日に、メモに指定の文字を含む原稿のステータスを「掲載」か「非掲載」に変える
-  （takedown.rewrite_status。取り下げと違って日付は2年前にしないので、あとで掲載に戻せる）。
+1行で「どの原稿を」（会社・掲載開始日の期間・メモに含む文字・残すメモ）「どうするか」（変更後ステータス）を決める。
+- 取り下げ：開始日・終了日を2年前・非掲載にする（takedown.rewrite。放っておくと削除扱いになる。元に戻せない）
+- 非掲載／掲載：ステータスだけを変える（takedown.rewrite_status。日付は変えないので戻せる。掲載に戻すとき、
+  終了日が過ぎていれば開始日を今日・終了日を1年後にする）
+2026-12-14 に「取り下げ予定表」と「ステータス変更」の2枚をこの1枚にまとめた。
 """
 import json
 import re
@@ -14,21 +15,18 @@ from datetime import date, datetime
 from . import config
 from .plan import header_name, parse_date
 
-TAKEDOWN_SHEET = "ヒトマネ_取り下げ予定表"
-STATUS_SHEET = "ヒトマネ_ステータス変更"
-STATUSES = ("掲載", "非掲載")
+SHEET = "ヒトマネ_ステータス変更"
+CHANGES = ("取り下げ", "非掲載", "掲載")
 
-TAKEDOWN_HEADERS = ["実行日", "会社", "掲載開始日から", "掲載開始日まで",
-                    "残すメモ\n(メモにこの文字を含む原稿は残す・改行か「、」区切り)", "実行結果", "メモ"]
-STATUS_HEADERS = ["実行日", "会社", "メモに含む文字\n(改行か「、」区切り・どれかを含む原稿)", "変更後ステータス",
-                  "掲載開始日から\n(空欄=すべて)", "掲載開始日まで\n(空欄=すべて)", "実行結果", "メモ"]
+HEADERS = ["実行日", "会社", "掲載開始日から\n(空欄=最初から)", "掲載開始日まで\n(空欄=今日まで)",
+           "メモに含む文字\n(空欄=すべて・改行か「、」区切りでどれか)", "残すメモ\n(この文字を含む原稿は変えない)",
+           "変更後ステータス\n(取り下げ=元に戻せない)", "実行結果", "メモ"]
 
 
 def configure(settings: dict) -> None:
-    """シート名を settings.json の takedown_sheet / status_sheet にする。"""
-    global TAKEDOWN_SHEET, STATUS_SHEET
-    TAKEDOWN_SHEET = str(settings.get("takedown_sheet") or TAKEDOWN_SHEET)
-    STATUS_SHEET = str(settings.get("status_sheet") or STATUS_SHEET)
+    """シート名を settings.json の status_sheet にする。"""
+    global SHEET
+    SHEET = str(settings.get("status_sheet") or SHEET)
 
 
 def split_memos(s: str) -> tuple[str, ...]:
@@ -46,85 +44,55 @@ def _f(d: date | None) -> str:
 
 
 @dataclass
-class TakedownRow:
+class ChangeRow:
     row: int
     run_date: date | None
     company: str
-    start_from: date | None
-    start_to: date | None
-    keep: tuple[str, ...] = ()
-    result: str = ""
-
-    @property
-    def key(self) -> str:
-        return "|".join(["取り下げ", str(self.row), _f(self.run_date), self.company, _f(self.start_from),
-                         _f(self.start_to), "、".join(self.keep)])
-
-    def problem(self) -> str | None:
-        if not (self.start_from and self.start_to):
-            return "「掲載開始日から」「掲載開始日まで」を 2026/10/01 の形で入れてください"
-        if self.start_from > self.start_to:
-            return "掲載開始日の「から」が「まで」より後です"
-        return None
-
-
-@dataclass
-class StatusRow:
-    row: int
-    run_date: date | None
-    company: str
-    memos: tuple[str, ...]
-    to_status: str
     start_from: date | None = None
     start_to: date | None = None
+    memos: tuple[str, ...] = ()   # メモにこのどれかを含む原稿だけ（空ならすべて）
+    keep: tuple[str, ...] = ()    # メモにこのどれかを含む原稿は変えない
+    to_status: str = ""           # 取り下げ／非掲載／掲載
     result: str = ""
 
     @property
     def key(self) -> str:
-        return "|".join(["ステータス変更", str(self.row), _f(self.run_date), self.company, "、".join(self.memos),
-                         self.to_status, _f(self.start_from), _f(self.start_to)])
+        return "|".join(["ステータス変更", str(self.row), _f(self.run_date), self.company, _f(self.start_from),
+                         _f(self.start_to), "、".join(self.memos), "、".join(self.keep), self.to_status])
+
+    @property
+    def is_takedown(self) -> bool:
+        return self.to_status == "取り下げ"
 
     def problem(self) -> str | None:
-        if not self.memos:
-            return "「メモに含む文字」を入れてください（全部の原稿を変えないよう、空欄では動かしません）"
-        if self.to_status not in STATUSES:
-            return "「変更後ステータス」は「掲載」か「非掲載」にしてください"
+        if self.to_status not in CHANGES:
+            return "「変更後ステータス」を「取り下げ」「非掲載」「掲載」から選んでください" if not self.to_status else \
+                f"「変更後ステータス」の「{self.to_status}」が読めません（取り下げ／非掲載／掲載）"
         if self.start_from and self.start_to and self.start_from > self.start_to:
             return "掲載開始日の「から」が「まで」より後です"
         return None
 
+    def span(self, today: date) -> tuple[date, date]:
+        """取り出す掲載開始日の期間（空欄なら 2000/01/01〜今日）。"""
+        return self.start_from or date(2000, 1, 1), self.start_to or today
 
-def _columns(table: list[list], need: tuple[str, ...]) -> dict | None:
-    if not table:
-        return None
-    head = [header_name(h) for h in table[0]]
-    if any(n not in head for n in need):
-        return None
-    return {n: i for i, n in enumerate(head) if n}
-
-
-def read_takedown_plan(table: list[list], today: date) -> list[TakedownRow]:
-    """取り下げ予定表（1行目が見出し）から、会社が入っている行を読む。"""
-    col = _columns(table, ("実行日", "会社"))
-    if col is None:
-        return []
-    rows = []
-    for i, r in enumerate(table[1:], start=2):
-        raw = lambda n: r[col[n]] if n in col and col[n] < len(r) else ""
-        company = str(raw("会社")).strip()
-        if not company:
-            continue
-        d = lambda n: parse_date(raw(n), today) if str(raw(n)).strip() else None
-        rows.append(TakedownRow(i, d("実行日"), company, d("掲載開始日から"), d("掲載開始日まで"),
-                                split_memos(raw("残すメモ")), str(raw("実行結果")).strip()))
-    return rows
+    def describe(self) -> str:
+        span = ("掲載開始日：全期間" if not (self.start_from or self.start_to) else
+                f"掲載開始日 {self.start_from:%Y/%m/%d}〜" if not self.start_to else
+                f"掲載開始日 {self.start_from:%Y/%m/%d}〜{self.start_to:%Y/%m/%d}" if self.start_from else
+                f"掲載開始日 〜{self.start_to:%Y/%m/%d}")
+        return (span + (f"・メモに「{'、'.join(self.memos)}」" if self.memos else "")
+                + (f"・残すメモ「{'、'.join(self.keep)}」" if self.keep else "") + f" → {self.to_status or '（空欄）'}")
 
 
-def read_status_plan(table: list[list], today: date) -> list[StatusRow]:
+def read_plan(table: list[list], today: date) -> list[ChangeRow]:
     """ステータス変更シート（1行目が見出し）から、会社が入っている行を読む。"""
-    col = _columns(table, ("実行日", "会社"))
-    if col is None:
+    if not table:
         return []
+    head = [header_name(h) for h in table[0]]
+    if "実行日" not in head or "会社" not in head:
+        return []
+    col = {n: i for i, n in enumerate(head) if n}
     rows = []
     for i, r in enumerate(table[1:], start=2):
         raw = lambda n: r[col[n]] if n in col and col[n] < len(r) else ""
@@ -132,9 +100,9 @@ def read_status_plan(table: list[list], today: date) -> list[StatusRow]:
         if not company:
             continue
         d = lambda n: parse_date(raw(n), today) if str(raw(n)).strip() else None
-        rows.append(StatusRow(i, d("実行日"), company, split_memos(raw("メモに含む文字")),
-                              str(raw("変更後ステータス")).strip(), d("掲載開始日から"), d("掲載開始日まで"),
-                              str(raw("実行結果")).strip()))
+        rows.append(ChangeRow(i, d("実行日"), company, d("掲載開始日から"), d("掲載開始日まで"),
+                              split_memos(raw("メモに含む文字")), split_memos(raw("残すメモ")),
+                              str(raw("変更後ステータス")).strip(), str(raw("実行結果")).strip()))
     return rows
 
 
@@ -166,41 +134,38 @@ class SheetBook:
         self.write_plan_results([row], text)
 
 
-def setup_sheets(book) -> list[str]:
-    """2枚のシートが無ければ作り、見出しを入れる（あれば足りない見出しだけ右に足す。入っている行は消さない）。
-    変更後ステータスには「掲載／非掲載」のプルダウンを付ける。"""
+def setup_sheet(book) -> list[str]:
+    """シートが無ければ作り、見出しを入れる（あれば足りない見出しだけ右に足す。入っている行は消さない）。
+    変更後ステータスには「取り下げ／非掲載／掲載」のプルダウンを付ける。"""
     import gspread
 
     done = []
-    for name, headers in ((TAKEDOWN_SHEET, TAKEDOWN_HEADERS), (STATUS_SHEET, STATUS_HEADERS)):
-        try:
-            ws = book.worksheet(name)
-            now = [header_name(h) for h in ws.row_values(1)]
-            add = [h for h in headers if header_name(h) not in now]
-            if add:
-                start = len([h for h in ws.row_values(1)]) + 1
-                if ws.col_count < start + len(add) - 1:
-                    ws.add_cols(start + len(add) - 1 - ws.col_count)
-                ws.update([add], f"{_a1(1, start)}:{_a1(1, start + len(add) - 1)}")
-                done.append(f"「{name}」に見出し {len(add)}個を足しました")
-            else:
-                done.append(f"「{name}」はそろっています")
-        except gspread.WorksheetNotFound:
-            ws = book.add_worksheet(name, rows=200, cols=len(headers))
-            ws.update([headers], f"A1:{_a1(1, len(headers))}")
-            ws.freeze(rows=1)
-            ws.format(f"A1:{_a1(1, len(headers))}", {"textFormat": {"bold": True}, "wrapStrategy": "WRAP",
-                                                      "backgroundColor": {"red": 0.85, "green": 0.92, "blue": 0.83}})
-            done.append(f"「{name}」を作りました")
-        if name == STATUS_SHEET:
-            head = [header_name(h) for h in ws.row_values(1)]
-            c = head.index("変更後ステータス")
-            book.batch_update({"requests": [{"setDataValidation": {
-                "range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": ws.row_count,
-                          "startColumnIndex": c, "endColumnIndex": c + 1},
-                "rule": {"condition": {"type": "ONE_OF_LIST",
-                                       "values": [{"userEnteredValue": s} for s in STATUSES]},
-                         "showCustomUi": True, "strict": True}}}]})
+    try:
+        ws = book.worksheet(SHEET)
+        now = ws.row_values(1)
+        add = [h for h in HEADERS if header_name(h) not in [header_name(x) for x in now]]
+        if add:
+            start = len(now) + 1
+            if ws.col_count < start + len(add) - 1:
+                ws.add_cols(start + len(add) - 1 - ws.col_count)
+            ws.update([add], f"{_a1(1, start)}:{_a1(1, start + len(add) - 1)}")
+            done.append(f"「{SHEET}」に見出し {len(add)}個を足しました")
+        else:
+            done.append(f"「{SHEET}」はそろっています")
+    except gspread.WorksheetNotFound:
+        ws = book.add_worksheet(SHEET, rows=200, cols=len(HEADERS))
+        ws.update([HEADERS], f"A1:{_a1(1, len(HEADERS))}")
+        ws.freeze(rows=1)
+        ws.format(f"A1:{_a1(1, len(HEADERS))}", {"textFormat": {"bold": True}, "wrapStrategy": "WRAP",
+                                                  "backgroundColor": {"red": 0.85, "green": 0.92, "blue": 0.83}})
+        done.append(f"「{SHEET}」を作りました")
+    head = [header_name(h) for h in ws.row_values(1)]
+    c = head.index("変更後ステータス")
+    book.batch_update({"requests": [{"setDataValidation": {
+        "range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": ws.row_count,
+                  "startColumnIndex": c, "endColumnIndex": c + 1},
+        "rule": {"condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": s} for s in CHANGES]},
+                 "showCustomUi": True, "strict": True}}}]})
     return done
 
 

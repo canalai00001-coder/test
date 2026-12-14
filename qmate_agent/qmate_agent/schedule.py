@@ -133,7 +133,8 @@ def header_name(h) -> str:
 
 @dataclass
 class TakedownRow:
-    """取り下げ予定表の1行（入稿はせず、前に入れた原稿を取り下げるだけ）。"""
+    """ステータス変更シート（前の取り下げ予定表）の1行。入稿はせず、前に入れた原稿を削除（取り下げ）するか、
+    ステータスを変える（変更後ステータス。「変更後ステータス」列が無い古いシートは削除）。"""
     row: int
     run_date: date | None
     company: str
@@ -142,24 +143,37 @@ class TakedownRow:
     memo: str = ""          # メモにこの文字を含む原稿だけ
     status: str = ""        # 取り出すステータス（空欄なら settings.json の takedown.export_status）
     keep_memo: str = ""     # メモにこの文字（改行・「、」区切りで複数）を含む原稿は取り下げずに残す
+    to_status: str = "削除"  # 削除（取り下げ）／公開／下書き／終了。空欄は problem() で止める
 
     @property
     def key(self) -> str:
         f = lambda d: d.isoformat() if d else ""
         parts = ["取り下げ", str(self.row), f(self.run_date), self.company, f(self.date_from), f(self.date_to),
                  self.memo, self.status]
-        return "|".join(parts + ([self.keep_memo] if self.keep_memo else []))
+        return "|".join(parts + ([self.keep_memo] if self.keep_memo else [])
+                        + ([self.to_status] if not self.is_delete else []))
+
+    @property
+    def is_delete(self) -> bool:
+        return self.to_status in ("削除", "取り下げ")
+
+    def problem(self) -> str:
+        if not self.to_status:
+            return "「変更後ステータス」を選んでください（削除／公開／下書き／終了）"
+        if not self.is_delete and self.to_status not in ("公開", "下書き", "終了"):
+            return f"「変更後ステータス」の「{self.to_status}」が読めません（削除／公開／下書き／終了）"
+        return ""
 
 
 def read_takedown_plan(table: list[list], today: date) -> list[TakedownRow]:
-    """取り下げ予定表（1行目が見出し）から、会社が入っている行を読む。"""
+    """ステータス変更シート（前の取り下げ予定表。1行目が見出し）から、会社が入っている行を読む。"""
     if not table:
         return []
     head = [header_name(h) for h in table[0]]
     col = {n: head.index(n) for n in ("実行日", "会社") if n in head}
     if len(col) < 2:
         return []
-    for n in ("作成日から", "作成日まで", "メモに含む文字", "対象ステータス", "残すメモ"):
+    for n in ("作成日から", "作成日まで", "メモに含む文字", "対象ステータス", "残すメモ", "変更後ステータス"):
         if n in head:
             col[n] = head.index(n)
     raw = lambda r, n: r[col[n]] if n in col and col[n] < len(r) else ""
@@ -171,7 +185,8 @@ def read_takedown_plan(table: list[list], today: date) -> list[TakedownRow]:
         d = lambda n: parse_date(raw(r, n), today) if str(raw(r, n)).strip() else None
         rows.append(TakedownRow(i, d("実行日"), company, d("作成日から"), d("作成日まで"),
                                 str(raw(r, "メモに含む文字")).strip(), str(raw(r, "対象ステータス")).strip(),
-                                str(raw(r, "残すメモ")).strip()))
+                                str(raw(r, "残すメモ")).strip(),
+                                str(raw(r, "変更後ステータス")).strip() if "変更後ステータス" in col else "削除"))
     return rows
 
 

@@ -43,7 +43,7 @@ def _spreadsheet(settings):
 
 
 def _write_result(book, row: int, text: str, sheet=None) -> None:
-    """入稿予定表・取り下げ予定表の実行結果を書く。書けなくても、ほかの行の実行は続ける。"""
+    """入稿予定表・ステータス変更の実行結果を書く。書けなくても、ほかの行の実行は続ける。"""
     try:
         book.write_plan_result(row, text, sheet=sheet) if sheet else book.write_plan_result(row, text)
     except Exception as e:
@@ -282,8 +282,8 @@ def cmd_schedule(args) -> int:
         for p in skipped:
             print(f"入稿予定表 {p.row}行目は {done[p.key]['finished_at']} に実行済みです（やり直すときは --force）")
         targets = [p for p in targets if p.key not in done]
-    # 取り下げ予定表（入稿はせず、取り下げだけをする行）。--row で入稿予定表の行を指定したときは動かさない
-    td_sheet = settings.get("takedown_sheet", "Q-mate_取り下げ予定表")
+    # ステータス変更（入稿はせず、取り下げかステータスの変更だけをする行。前の取り下げ予定表）。--row で入稿予定表の行を指定したときは動かさない
+    td_sheet = settings.get("takedown_sheet", "Q-mate_ステータス変更")
     td_rows = sc.read_takedown_plan(book.plan_table(td_sheet), today)
     if args.takedown_row:
         td_targets = [r for r in td_rows if r.row == args.takedown_row]
@@ -298,11 +298,12 @@ def cmd_schedule(args) -> int:
         td_targets = []
     if not args.force:
         for r in [r for r in td_targets if r.key in done]:
-            print(f"取り下げ予定表 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
+            print(f"ステータス変更 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
         td_targets = [r for r in td_targets if r.key not in done]
     # ステータス変更（求人メモで指定した原稿のステータスを変える行）
-    st_sheet = settings.get("status_sheet", "Q-mate_ステータス変更")
-    st_rows = sc.read_status_plan(book.plan_table(st_sheet), today)
+    # （前のステータス変更シート。今はステータス変更と1枚にまとめて status_sheet は空欄。空欄なら読まない）
+    st_sheet = settings.get("status_sheet", "")
+    st_rows = sc.read_status_plan(book.plan_table(st_sheet), today) if st_sheet else []
     if getattr(args, "status_row", None):
         st_targets = [r for r in st_rows if r.row == args.status_row]
     elif args.row or args.takedown_row or getattr(args, "takedown_only", False):
@@ -318,7 +319,7 @@ def cmd_schedule(args) -> int:
             print(f"ステータス変更 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
         st_targets = [r for r in st_targets if r.key not in done]
     if not targets and not td_targets and not st_targets:
-        print(f"入稿予定表・取り下げ予定表・ステータス変更に、{today:%Y/%m/%d} に実行する行がありません")
+        print(f"入稿予定表・ステータス変更に、{today:%Y/%m/%d} に実行する行がありません")
         return 0
 
     from . import accounts
@@ -326,11 +327,14 @@ def cmd_schedule(args) -> int:
     commutes = {}
     from .takedown import describe, keep_memos as takedown_keeps
     for r in td_targets:
-        print(f"取り下げ予定表 {r.row}行目: {r.company} / {describe(r.date_from, r.date_to)}"
+        default_st = (settings['takedown']['export_status'] if r.is_delete else
+                      settings.get('status_change', {}).get('export_status', '全てのステータス'))
+        print(f"ステータス変更 {r.row}行目: {r.company} / {describe(r.date_from, r.date_to)}"
               f"{f' / メモに「{r.memo}」を含む' if r.memo else ''}"
               f"{' / 残すメモ「' + '、'.join(takedown_keeps(r.keep_memo)) + '」' if r.keep_memo else ''} / 対象ステータス "
-              f"{r.status or settings['takedown']['export_status']} → 取り下げ（{settings['takedown']['update_type']}）")
-        problem = accounts.login_problem(settings, r.company)
+              f"{r.status or default_st} → "
+              + (f"削除（取り下げ・{settings['takedown']['update_type']}）" if r.is_delete else (r.to_status or "（空欄）")))
+        problem = r.problem() or accounts.login_problem(settings, r.company)
         if problem:
             print(problem)
             return 1
@@ -386,13 +390,14 @@ def cmd_schedule(args) -> int:
             st = args.status or p.status or gas_targets[commutes[p.row]].get("defaults", {}).get("ステータス")
             if st == "公開":
                 takedown_companies.add(p.company)
-    # 取り下げ予定表に今日の行がある会社は、その行の指定（期間など）で取り下げるので、入稿前の取り下げはしない
-    takedown_companies -= {r.company for r in td_targets}
+    # ステータス変更に今日の行がある会社は、その行の指定（期間など）で取り下げるので、入稿前の取り下げはしない
+    takedown_companies -= {r.company for r in td_targets if r.is_delete}
     if takedown_companies:
         print(f"※ {'、'.join(sorted(takedown_companies))} は、入稿の前に Q-mate にある"
               f"「{td['export_status']}」の原稿をすべて取り下げます（{td['update_type']}）")
     question = ("原稿を生成して Q-mate に入稿します" if targets else
-                "Q-mate の原稿を取り下げます（元には戻せません）" if td_targets else "Q-mate の原稿の掲載状況を変えます")
+                "Q-mate の原稿を削除します（元には戻せません）" if any(r.is_delete for r in td_targets) else
+                "Q-mate の原稿のステータスを変えます")
     if not args.yes and input(f"{question}。よろしいですか？ [y/N] > ").strip().lower() != "y":
         print("中止しました")
         return 1
@@ -747,7 +752,7 @@ def _check_and_upload(manuscripts, p, t, settings, args, takedown_companies, tak
 
 
 def _run_takedown_rows(td_targets, settings, args, book, td_sheet, done) -> int:
-    """取り下げ予定表の行を実行する。失敗した行の数を返す。
+    """ステータス変更の行を実行する。失敗した行の数を返す。
 
     Q-mate は取り込みを受け付けると、その会社では約11分つぎの取り込みができない。この待ちは会社（アカウント）
     ごとなので、会社が違う行は同時に動かす（takedown.parallel 社まで）。同じ会社の行は上から順に1行ずつ。
@@ -761,8 +766,8 @@ def _run_takedown_rows(td_targets, settings, args, book, td_sheet, done) -> int:
     groups: dict[str, list] = {}
     for r in td_targets:
         jobs = groups.setdefault(r.company, [])
-        same = next((j for j in jobs if (j[0].date_from, j[0].date_to, j[0].memo, j[0].status)
-                     == (r.date_from, r.date_to, r.memo, r.status)), None)
+        same = next((j for j in jobs if (j[0].date_from, j[0].date_to, j[0].memo, j[0].status, j[0].to_status)
+                     == (r.date_from, r.date_to, r.memo, r.status, r.to_status)), None)
         if same:
             same.append(r)
         else:
@@ -780,20 +785,21 @@ def _run_takedown_rows(td_targets, settings, args, book, td_sheet, done) -> int:
             r = rows[0]
             keeps = list(dict.fromkeys(k for x in rows for k in takedown_keeps(x.keep_memo)))
             label = f"{r.row}行目" if len(rows) == 1 else f"{sc.row_ranges([x.row for x in rows])}行目（同じ条件なので1回にまとめます）"
-            log(f"=== 取り下げ予定表 {label} ===")
+            log(f"=== ステータス変更 {label}（{'削除' if r.is_delete else '→ ' + r.to_status}） ===")
             if not _claim(book, [x.row for x in rows], settings, args, sheet=td_sheet, log=log):
                 continue
             if len(rows) > 1 and keeps:
                 log(f"残すメモ {len(keeps)}件 を合わせて取り下げます")
             res = _takedown(r.company, settings, args.headed, args.dry_run, log=log, date_from=r.date_from,
                             date_to=r.date_to, memo=r.memo, export_status=r.status or None,
-                            keep_memo="\n".join(keeps))
+                            keep_memo="\n".join(keeps), to_status=r.to_status)
             if isinstance(res, Exception):
                 failed += len(rows)
                 text = f"失敗（{datetime.now():%m/%d %H:%M}）{res}"
             else:
                 kept = f" / 残すメモ{len(keeps)}件に当たる {res.get('kept', 0)}件 を残した" if keeps else ""
-                text = (f"{'取り出しと分割まで' if args.dry_run else '取り下げ済み'}（{datetime.now():%m/%d %H:%M}）"
+                done_word = "取り下げ済み" if r.is_delete else f"変更済み（→{r.to_status}）"
+                text = (f"{'取り出しと分割まで' if args.dry_run else done_word}（{datetime.now():%m/%d %H:%M}）"
                         f"{res['count']}件 / {res['span']}{kept}")
                 if len(rows) > 1:
                     text += f"（{sc.row_ranges([x.row for x in rows])}行目をまとめて実行）"
@@ -913,7 +919,7 @@ def _locked_print(msg: str) -> None:
 def _takedown(company: str, settings: dict, headed: bool, dry_run: bool, log=print, **filters):
     """1社分の取り下げ。結果の dict か、失敗したときは例外を返す（同じ会社の次の行でも使う）。
 
-    filters は takedown.run の date_from・date_to・memo・export_status（取り下げ予定表の行の指定）。
+    filters は takedown.run の date_from・date_to・memo・export_status（ステータス変更の行の指定）。
     """
     from . import takedown
 
@@ -1121,10 +1127,10 @@ def main(argv=None) -> int:
     s.add_argument("--force", action="store_true", help="実行済みの行ももう一度実行する")
     s.add_argument("--yes", action="store_true", help="実行前の確認を省く（毎日の自動実行用）")
     s.add_argument("--no-takedown", action="store_true", help="入稿前の前回分の取り下げをしない")
-    s.add_argument("--takedown-row", type=int, help="取り下げ予定表のこの行だけを、実行日に関係なく実行する")
-    s.add_argument("--takedown-only", action="store_true", help="取り下げ予定表の行だけを実行する（入稿予定表の行は動かさない）")
+    s.add_argument("--takedown-row", type=int, help="ステータス変更のこの行だけを、実行日に関係なく実行する")
+    s.add_argument("--takedown-only", action="store_true", help="ステータス変更の行だけを実行する（入稿予定表の行は動かさない）")
     s.add_argument("--takedown-company", action="append",
-                   help="取り下げ予定表・ステータス変更のうち、この会社の行だけを実行する（何度でも指定できる）")
+                   help="ステータス変更・ステータス変更のうち、この会社の行だけを実行する（何度でも指定できる）")
     s.add_argument("--status-only", action="store_true", help="ステータス変更の行だけを実行する（入稿・取り下げはしない）")
     s.add_argument("--status-row", type=int, help="ステータス変更のこの行だけを、実行日に関係なく実行する")
     s.add_argument("--parallel", type=int, help="同時に取り下げる会社の数（省略時は settings.json の takedown.parallel）")

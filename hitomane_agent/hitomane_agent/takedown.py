@@ -22,6 +22,7 @@ class Conditions:
     start_to: date
     posted_only: bool = True
     keep: tuple = ()  # 残すメモ：メモにこの文字（どれか）を含む原稿は取り下げない
+    memos: tuple = ()  # メモにこの文字（どれか）を含む原稿だけ（空ならすべて）
 
     def label(self) -> str:
         return f"{self.start_from:%Y%m%d}-{self.start_to:%Y%m%d}"
@@ -29,6 +30,7 @@ class Conditions:
     def describe(self) -> str:
         return (f"掲載開始日 {self.start_from:%Y/%m/%d}〜{self.start_to:%Y/%m/%d}"
                 + ("・掲載のみ" if self.posted_only else "")
+                + (f"・メモに「{'、'.join(self.memos)}」" if self.memos else "")
                 + (f"・残すメモ「{'、'.join(self.keep)}」" if self.keep else ""))
 
 
@@ -92,6 +94,8 @@ def rewrite(ms: Manuscript, cond: Conditions, branch: dict, today: date) -> Rewr
             skip("掲載でない")
         elif start is None or not (cond.start_from <= start <= cond.start_to):
             skip("期間の外")
+        elif cond.memos and not any(m in r[i_memo] for m in cond.memos):
+            skip("メモが合わない")
         elif cond.keep and any(k in r[i_memo] for k in cond.keep):
             skip("残すメモ")
         else:
@@ -109,16 +113,15 @@ def one_year_later(d: date) -> date:
         return d.replace(year=d.year + 1, day=28)
 
 
-def rewrite_status(ms: Manuscript, branch: dict, memos: tuple, to_status: str, today: date) -> Rewritten:
-    """取り出した原稿のうち、メモに memos のどれかを含む行のステータスを to_status（掲載／非掲載）にして返す。
-    取り下げと違い、日付は2年前にしない（あとで戻せる）。掲載に戻すとき、終了日が過ぎている（取り下げた原稿など）なら
-    開始日を今日・終了日を1年後にする（ヒトマネは終了日が過ぎた原稿を表示しないため。入れた日から1年後は入稿と同じ）。"""
+def rewrite_status(ms: Manuscript, cond: Conditions, branch: dict, to_status: str, today: date) -> Rewritten:
+    """取り出した原稿のうち cond（掲載開始日の期間・メモに含む文字・残すメモ）に合う行のステータスを
+    to_status（掲載／非掲載）にして返す。取り下げと違い、日付は2年前にしない（あとで戻せる）。
+    掲載に戻すとき、終了日が過ぎている（取り下げた原稿など）なら開始日を今日・終了日を1年後にする
+    （ヒトマネは終了日が過ぎた原稿を表示しないため。入れた日から1年後は入稿と同じ）。"""
     if ms.headers != NEW_FORMAT:
         raise ValueError("取り出した CSV の見出しが新フォーマットと違います。ステータス変更を止めます")
     if to_status not in ("掲載", "非掲載"):
         raise ValueError(f"変更後ステータスは「掲載」か「非掲載」です（「{to_status}」）")
-    if not memos:
-        raise ValueError("メモに含む文字がありません。全部の原稿を変えないよう止めます")
     h = ms.headers
     i_start, i_end, i_status = h.index("開始日"), h.index("終了日"), h.index("ステータス")
     i_code, i_name, i_memo = h.index("拠点コード"), h.index("拠点"), h.index("メモ")
@@ -129,10 +132,15 @@ def rewrite_status(ms: Manuscript, branch: dict, memos: tuple, to_status: str, t
         skipped[reason] = skipped.get(reason, 0) + 1
 
     for r in ms.raw_rows:
+        start = to_date(r[i_start])
         if r[i_code].strip() != branch["code"] or r[i_name].strip() != branch["name"]:
             skip("拠点が違う")
-        elif not any(m in r[i_memo] for m in memos):
+        elif start is None or not (cond.start_from <= start <= cond.start_to):
+            skip("期間の外")
+        elif cond.memos and not any(m in r[i_memo] for m in cond.memos):
             skip("メモが合わない")
+        elif cond.keep and any(k in r[i_memo] for k in cond.keep):
+            skip("残すメモ")
         elif r[i_status].strip() == to_status:
             skip(f"すでに{to_status}")
         else:
@@ -152,7 +160,8 @@ def rewrite_status(ms: Manuscript, branch: dict, memos: tuple, to_status: str, t
 
 def _key(account: str, cond: Conditions, today: date) -> str:
     """account は会社のコード（accounts.account_key）。会社が違えば別の確認になる。"""
-    return f"{today:%Y-%m-%d}|{account}|{cond.label()}|{int(cond.posted_only)}|{'、'.join(cond.keep)}"
+    return (f"{today:%Y-%m-%d}|{account}|{cond.label()}|{int(cond.posted_only)}|{'、'.join(cond.keep)}"
+            + (f"|{'、'.join(cond.memos)}" if cond.memos else ""))
 
 
 def save_prepared(account: str, cond: Conditions, data: dict, today: date) -> None:

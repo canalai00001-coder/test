@@ -790,21 +790,20 @@ def _takedown_prepare(info, cond, settings, rules, headed, today) -> dict | None
 
 
 def _status_prepare(info, r, settings, rules, headed, today) -> dict | None:
-    """ステータス変更の行 r（sheet_ops.StatusRow）の原稿を取り出し、ステータスを書き換えたファイルを作る。"""
-    from datetime import date as _date
-
+    """ステータス変更の行 r（sheet_ops.ChangeRow、変更後ステータスが 非掲載／掲載）の原稿を取り出し、
+    ステータスを書き換えたファイルを作る。"""
     from . import takedown
 
-    # 掲載にするときは非掲載の原稿も要るので「掲載のみ」で絞らない。期間が空欄なら全期間
-    cond = takedown.Conditions(r.start_from or _date(2000, 1, 1), r.start_to or _date(today.year + 5, 12, 31),
-                               posted_only=(r.to_status == "非掲載"))
+    a, b = r.span(today)
+    # 掲載にするときは非掲載の原稿も要るので「掲載のみ」で絞らない
+    cond = takedown.Conditions(a, b, posted_only=(r.to_status == "非掲載"), keep=r.keep, memos=r.memos)
     key = accounts.account_key(info)
     out = config.OUTPUT_DIR / f"ステータス変更_{key}_{datetime.now():%Y%m%d_%H%M%S}"
     exported, res = _export_for(info, cond, settings, headed, out)
     if exported is None:
         return None
     branch = takedown.pick_branch(exported, res["branches"])
-    rw = takedown.rewrite_status(exported, branch, r.memos, r.to_status, today)
+    rw = takedown.rewrite_status(exported, cond, branch, r.to_status, today)
     return {"searched": res["count"], "rows": len(rw.manuscript.rows), "skipped": rw.skipped,
             "new_date": rw.new_date, "branch": branch,
             "files": _write_rewritten(rw, out, "ステータス変更", settings, rules)}
@@ -842,7 +841,8 @@ def _upload_prepared(info, prepared: dict, settings, headed, conditions: str, ki
 
 
 def cmd_sheet_ops(args) -> int:
-    """「ヒトマネ_取り下げ予定表」「ヒトマネ_ステータス変更」の今日の行（または指定の行）を実行し、実行結果を書く。"""
+    """「ヒトマネ_ステータス変更」の今日の行（または --row の行）を実行し、実行結果を書く。
+    変更後ステータスが「取り下げ」なら取り下げ（開始日・終了日を2年前・非掲載）、「非掲載」「掲載」ならステータスだけ変える。"""
     from datetime import date
 
     from . import run_lock, sheet_ops, takedown
@@ -851,44 +851,38 @@ def cmd_sheet_ops(args) -> int:
     today = date.fromisoformat(args.date) if args.date else date.today()
     _check_combined(settings)
     ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
-    jobs = []  # (種類, シート名, 行)
-    for kind, sheet, read, only in (("取り下げ", sheet_ops.TAKEDOWN_SHEET, sheet_ops.read_takedown_plan, args.takedown_row),
-                                     ("ステータス変更", sheet_ops.STATUS_SHEET, sheet_ops.read_status_plan, args.status_row)):
-        if (args.takedown_row or args.status_row) and not only:
-            continue  # 行を指定したときは、指定したシートだけ
-        try:
-            rows = read(sheet_ops.SheetBook(ai, sheet).plan_table(), today)
-        except Exception as e:
-            if "WorksheetNotFound" in type(e).__name__:
-                continue  # シートが無ければ何もしない（操作画面の「シートを作る」で作れる）
-            print(f"「{sheet}」を読めませんでした：{e}")
-            return 1
-        picked = [r for r in rows if r.row in only] if only else [r for r in rows if r.run_date == today]
-        if args.company:
-            picked = [r for r in picked if r.company in args.company]
-        if not args.force:
-            finished = sheet_ops.done()
-            for r in [r for r in picked if r.key in finished]:
-                print(f"{sheet} {r.row}行目は {finished[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
-            picked = [r for r in picked if r.key not in finished]
-        jobs += [(kind, sheet, r) for r in picked]
+    book = sheet_ops.SheetBook(ai, sheet_ops.SHEET)
+    try:
+        rows = sheet_ops.read_plan(book.plan_table(), today)
+    except Exception as e:
+        if "WorksheetNotFound" in type(e).__name__:
+            print(f"「{sheet_ops.SHEET}」シートがありません（操作画面の「シートを作る・整える」で作れます）")
+            return 0
+        print(f"「{sheet_ops.SHEET}」を読めませんでした：{e}")
+        return 1
+    jobs = [r for r in rows if r.row in args.row] if args.row else [r for r in rows if r.run_date == today]
+    if args.company:
+        jobs = [r for r in jobs if r.company in args.company]
+    if not args.force:
+        finished = sheet_ops.done()
+        for r in [r for r in jobs if r.key in finished]:
+            print(f"{sheet_ops.SHEET} {r.row}行目は {finished[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
+        jobs = [r for r in jobs if r.key not in finished]
     if not jobs:
-        print(f"{sheet_ops.TAKEDOWN_SHEET}・{sheet_ops.STATUS_SHEET}に、{today:%Y/%m/%d} に実行する行がありません"
-              if not (args.takedown_row or args.status_row) else "実行する行がありません")
+        print(f"{sheet_ops.SHEET}に、{today:%Y/%m/%d} に実行する行がありません" if not args.row else "実行する行がありません")
         return 0
     cs = accounts.companies(settings)
     print(f"{len(jobs)}行を{'確認だけ（ヒトマネは変えない）' if args.dry_run else '実行'}します")
-    for kind, sheet, r in jobs:
-        what = (f"掲載開始日 {r.start_from}〜{r.start_to}" + (f"・残すメモ「{'、'.join(r.keep)}」" if r.keep else "")
-                if kind == "取り下げ" else f"メモに「{'、'.join(r.memos)}」→ {r.to_status}")
-        print(f"  {sheet} {r.row}行目: {r.company} / {what}")
-    if not args.dry_run and not args.yes and input("ヒトマネの原稿を書き換えます。よろしいですか？ [y/N] > ").strip().lower() != "y":
-        print("中止しました")
-        return 1
+    for r in jobs:
+        print(f"  {sheet_ops.SHEET} {r.row}行目: {r.company} / {r.describe()}")
+    if not args.dry_run and not args.yes:
+        warn = "（取り下げの行は元に戻せません）" if any(r.is_takedown for r in jobs) else ""
+        if input(f"ヒトマネの原稿を書き換えます{warn}。よろしいですか？ [y/N] > ").strip().lower() != "y":
+            print("中止しました")
+            return 1
     failed = 0
-    for kind, sheet, r in jobs:
-        print(f"\n=== {sheet} {r.row}行目 ===")
-        book = sheet_ops.SheetBook(ai, sheet)
+    for r in jobs:
+        print(f"\n=== {sheet_ops.SHEET} {r.row}行目 ===")
         problem = r.problem()
         info = None
         if not problem:
@@ -908,25 +902,26 @@ def cmd_sheet_ops(args) -> int:
                 print(f"飛ばします：{why}")
                 continue
         try:
-            if kind == "取り下げ":
-                cond = takedown.Conditions(r.start_from, r.start_to, keep=r.keep)
+            if r.is_takedown:
+                a, b = r.span(today)
+                cond = takedown.Conditions(a, b, keep=r.keep, memos=r.memos)
                 prepared = _takedown_prepare(info, cond, settings, rules, args.headed, today)
-                change, label, conditions = "開始日・終了日を2年前・非掲載", "取り下げ済み", cond.describe()
-                noun = "取り下げる原稿"
+                change, label, noun = "開始日・終了日を2年前・非掲載", "取り下げ済み", "取り下げる原稿"
             else:
                 prepared = _status_prepare(info, r, settings, rules, args.headed, today)
-                change, label, noun = f"ステータス → {r.to_status}", "変更済み", "変える原稿"
-                conditions = f"メモに「{'、'.join(r.memos)}」→ {r.to_status}"
+                change, label, noun = f"ステータス → {r.to_status}", f"変更済み（→{r.to_status}）", "変える原稿"
             if prepared is None or not prepared["rows"]:
                 if prepared:
                     _print_prepared(prepared, change, noun)
                 text, ok = f"{label}（{datetime.now():%m/%d %H:%M}）対象の原稿はありませんでした", True
             else:
-                _print_prepared(prepared, change + (f"（{prepared['new_date']}）" if prepared["new_date"] and kind != "取り下げ" else ""), noun)
+                note = f"（{prepared['new_date']}）" if prepared["new_date"] and not r.is_takedown else ""
+                _print_prepared(prepared, change + note, noun)
                 if args.dry_run:
                     text, ok = f"確認だけ：{prepared['rows']}件", True
                 else:
-                    ok = _upload_prepared(info, prepared, settings, args.headed, conditions, kind)
+                    ok = _upload_prepared(info, prepared, settings, args.headed, r.describe(),
+                                          "取り下げ" if r.is_takedown else "ステータス変更")
                     text = (f"{label}（{datetime.now():%m/%d %H:%M}）{prepared['rows']}件" if ok else
                             f"❌途中で止まりました（{datetime.now():%m/%d %H:%M}）。取込ファイル一覧を確かめてください")
         except Exception as e:  # ほかの行は続ける
@@ -950,13 +945,13 @@ def _sheet_result(book, row: int, text: str) -> None:
 
 
 def cmd_ops_sheets(args) -> int:
-    """「ヒトマネ_取り下げ予定表」「ヒトマネ_ステータス変更」のシートを作る・見出しを整える。"""
+    """「ヒトマネ_ステータス変更」のシートを作る・見出しを整える。"""
     from . import sheet_ops
 
     settings = _settings(args)
     _check_combined(settings)
     ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
-    for line in sheet_ops.setup_sheets(ai):
+    for line in sheet_ops.setup_sheet(ai):
         print(line)
     return 0
 
@@ -1090,9 +1085,8 @@ def main(argv=None) -> int:
     s.add_argument("--user", help="使うログインID（省略時は settings の login_user）")
     s.add_argument("--company", help=COMPANY_HELP)
     s.set_defaults(func=cmd_takedown)
-    so = sub.add_parser("sheet-ops", help="ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更の今日の行を実行し、実行結果を書く")
-    so.add_argument("--takedown-row", type=int, action="append", help="取り下げ予定表のこの行だけを、実行日に関係なく実行する")
-    so.add_argument("--status-row", type=int, action="append", help="ステータス変更のこの行だけを、実行日に関係なく実行する")
+    so = sub.add_parser("sheet-ops", help="ヒトマネ_ステータス変更の今日の行（取り下げ／非掲載／掲載）を実行し、実行結果を書く")
+    so.add_argument("--row", type=int, action="append", help="この行だけを、実行日に関係なく実行する（何度でも指定できる）")
     so.add_argument("--company", action="append", help="この会社の行だけ（シートの「会社」と同じ書き方。何度でも指定できる）")
     so.add_argument("--date", help="今日の代わりにこの日の行（2026-12-14 の形）")
     so.add_argument("--dry-run", action="store_true", help="確認だけ：取り出して件数を見る（取り込まない・シートにも書かない）")
@@ -1101,7 +1095,7 @@ def main(argv=None) -> int:
     so.add_argument("--headed", action="store_true", help="ブラウザを表示して動かす")
     so.add_argument("--user", help="使うログインID（省略時は settings の login_user）")
     so.set_defaults(func=cmd_sheet_ops)
-    os_ = sub.add_parser("ops-sheets", help="ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更のシートを作る・見出しを整える")
+    os_ = sub.add_parser("ops-sheets", help="ヒトマネ_ステータス変更のシートを作る・見出しを整える")
     os_.set_defaults(func=cmd_ops_sheets)
     db = sub.add_parser("drive-backup", help="原稿のバックアップ先（共有ドライブ）を確かめる・送り直す")
     db.add_argument("files", nargs="*", help="送る CSV（省略すると保存先を確かめるだけ）")

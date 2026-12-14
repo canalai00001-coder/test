@@ -27,7 +27,8 @@ def tearDownModule():
 
 def row(n, company, keep_memo="", date_to=date(2026, 11, 2)):
     return SimpleNamespace(row=n, company=company, key=f"td-{n}", date_from=date(2026, 11, 1),
-                           date_to=date_to, memo="", status="", keep_memo=keep_memo)
+                           date_to=date_to, memo="", status="", keep_memo=keep_memo,
+                           to_status="削除", is_delete=True)
 
 
 class TestParallelRows(unittest.TestCase):

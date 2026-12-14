@@ -1,7 +1,7 @@
 """操作画面。app.bat から起動すると、パソコンの中だけで動く画面がブラウザで開く。
 
 画面からできること
-  - 入稿：入稿予定表と取り下げ予定表の行を見て、今日の行（または選んだ1行）を実行する
+  - 入稿：入稿予定表とステータス変更の行を見て、今日の行（または選んだ1行）を実行する
   - 取り下げ：会社・作成日の期間・メモを指定して、Q-mate の原稿を取り下げる
   - 更新：GitHub に新しい版があるかを確かめ、ボタン1つで最新にする（ダウンロードした ZIP からも更新できる）
   - テスト結果：入稿予定表の行を入稿しないで作った原稿の指摘を見て、その場で書き直し、そのまま入稿する
@@ -83,7 +83,7 @@ class App:
             title = f"入稿予定表 {int(body['row'])}行目を実行"
         if body.get("takedown_row"):
             args += ["--takedown-row", str(int(body["takedown_row"]))]
-            title = f"取り下げ予定表 {int(body['takedown_row'])}行目を実行"
+            title = f"ステータス変更 {int(body['takedown_row'])}行目を実行"
         if body.get("force"):
             args.append("--force")
         return title, args + self._common(body)
@@ -165,17 +165,18 @@ class App:
                   "done": is_done(p.key, results["plan"].get(p.row, ""), done)}
                  for p in sc.read_plan(book.plan_table(), today)]
         tds = [{"row": r.row, "date": fmt(r.run_date), "today": r.run_date == today, "company": r.company,
-                "from": fmt(r.date_from), "to": fmt(r.date_to), "memo": r.memo, "keep": r.keep_memo, "status": r.status or "公開",
+                "from": fmt(r.date_from), "to": fmt(r.date_to), "memo": r.memo, "keep": r.keep_memo,
+                "status": r.status or ("公開" if r.is_delete else "全て"), "to": "削除" if r.is_delete else (r.to_status or "（空欄）"),
                 "result": results["takedown"].get(r.row, ""),
                 "done": is_done(r.key, results["takedown"].get(r.row, ""), done)}
-               for r in sc.read_takedown_plan(book.plan_table(settings.get("takedown_sheet", "Q-mate_取り下げ予定表")), today)]
+               for r in sc.read_takedown_plan(book.plan_table(settings.get("takedown_sheet", "Q-mate_ステータス変更")), today)]
         return {"today": fmt(today), "plans": plans, "takedowns": tds, "engines": self.engines(),
                 "companies": accounts.companies(settings)}
 
     @staticmethod
     def _results(book, settings) -> dict:
         out = {}
-        for key, sheet in (("plan", settings["plan_sheet"]), ("takedown", settings.get("takedown_sheet", "Q-mate_取り下げ予定表"))):
+        for key, sheet in (("plan", settings["plan_sheet"]), ("takedown", settings.get("takedown_sheet", "Q-mate_ステータス変更"))):
             table = book.plan_table(sheet)
             out[key], out[key + "_check"] = {}, {}
             if table:
@@ -466,11 +467,11 @@ pre{background:#0d1117;color:#e6edf3;padding:12px;border-radius:8px;height:320px
       <label><input type="checkbox" id="p_force"> 実行済みの行ももう一度実行する</label>
       <label><input type="checkbox" id="p_showdone" onchange="render()"> 実行済みの行も表示</label></div>
     <div class="row"><button class="btn primary" id="run_today">今日の行をすべて実行</button><button class="btn" id="test_today">今日の行をすべてテスト</button><button class="btn" onclick="load()">表を読み直す</button></div>
-    <p class="note">黄色の行が今日の行です。入稿予定表と取り下げ予定表の、今日の行をまとめて実行します。</p>
+    <p class="note">黄色の行が今日の行です。入稿予定表とステータス変更の、今日の行をまとめて実行します。</p>
     <div id="hidden_note" class="note"></div>
     <div id="plans"></div>
     <p class="status" id="engines"></p></div>
-  <div class="card"><h2>取り下げ予定表</h2><div id="takedowns"></div></div>
+  <div class="card"><h2>ステータス変更</h2><div id="takedowns"></div></div>
 </section>
 <section id="takedown">
   <div class="card"><h2>原稿の取り下げ</h2>
@@ -511,7 +512,7 @@ pre{background:#0d1117;color:#e6edf3;padding:12px;border-radius:8px;height:320px
     <p class="note">いちばん先に、通勤用スプレッドシートの「Q-mateログイン情報」シートを見ます（会社名・ログインID・パスワード・CSV取込画面のURL）。
       そのスプレッドシートが「リンクを知っている全員」に共有されているあいだは、シートのパスワードは使いません。</p>
     <p class="note">シートに無い会社は、下の欄で登録できます（このパソコンだけで使います。パスワードは Windows の資格情報マネージャーに保存）。
-      会社名は入稿予定表・取り下げ予定表の「会社」と同じにしてください。</p>
+      会社名は入稿予定表・ステータス変更の「会社」と同じにしてください。</p>
     <div class="row"><button class="btn primary" onclick="start('/api/login_test',{all:true})">全社まとめてログインを確かめる</button>
       <button class="btn" onclick="loadAccounts()">一覧を読み直す</button></div>
     <p class="note">成功した会社で、ログイン情報シートの CSV取込画面の URL が空欄なら、開けた画面の URL を書き込みます（入っている URL は変えません）。</p>
@@ -581,16 +582,16 @@ function render(){const show=p_showdone.checked;const d={plans:PLANS.filter(p=>s
   const hidden=(PLANS.length-d.plans.length)+(TDS.length-d.takedowns.length);
   hidden_note.textContent=hidden?`実行済みの行 ${hidden}件 を隠しています（「実行済みの行も表示」で出せます）`:"";
   plans.innerHTML=d.plans.length?`<table><tr><th>行</th><th>実行日</th><th>会社</th><th>職種</th><th>夜勤</th><th>通勤/入寮</th><th>ステータス</th><th>原稿数</th><th>職種名選択</th><th>職種名の確認</th><th>実行結果</th><th></th></tr>`+d.plans.map(p=>`<tr class="${p.today?"today":""}"><td>${p.row}</td><td>${esc(p.date)}</td><td>${esc(p.company)}</td><td>${esc(p.category)}</td><td>${p.night}</td><td>${esc(p.commute)}</td><td>${esc(p.status)}</td><td>${p.count}</td><td>${esc(p.title)}</td><td class="${p.check.startsWith("❌")?"ng":""}">${esc(p.check)}</td><td>${esc(p.result)}</td><td><button class="btn" onclick="testRow(${p.row})">テスト</button> <button class="btn" onclick="runRow(${p.row},'${esc(p.status)}',${p.count})">この行を実行</button></td></tr>`).join("")+"</table>":'<div class="empty">行がありません</div>';
-  takedowns.innerHTML=d.takedowns.length?`<table><tr><th>行</th><th>実行日</th><th>会社</th><th>作成日から</th><th>作成日まで</th><th>メモ</th><th>残すメモ</th><th>ステータス</th><th>実行結果</th><th></th></tr>`+d.takedowns.map(r=>`<tr class="${r.today?"today":""}"><td>${r.row}</td><td>${esc(r.date)}</td><td>${esc(r.company)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td><td>${esc(r.memo)}</td><td>${esc(r.keep)}</td><td>${esc(r.status)}</td><td>${esc(r.result)}</td><td><button class="btn danger" onclick="runTdRow(${r.row})">この行を実行</button></td></tr>`).join("")+"</table>":'<div class="empty">行がありません</div>';
+  takedowns.innerHTML=d.takedowns.length?`<table><tr><th>行</th><th>実行日</th><th>会社</th><th>作成日から</th><th>作成日まで</th><th>メモ</th><th>残すメモ</th><th>対象ステータス</th><th>変更後ステータス</th><th>実行結果</th><th></th></tr>`+d.takedowns.map(r=>`<tr class="${r.today?"today":""}"><td>${r.row}</td><td>${esc(r.date)}</td><td>${esc(r.company)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td><td>${esc(r.memo)}</td><td>${esc(r.keep)}</td><td>${esc(r.status)}</td><td>${r.to==="削除"?'<b class="ng">削除</b>':esc(r.to)}</td><td>${esc(r.result)}</td><td><button class="btn danger" onclick="runTdRow(${r.row})">この行を実行</button></td></tr>`).join("")+"</table>":'<div class="empty">行がありません</div>';
 }
 async function start(p,b,msg){if(msg&&!confirm(msg))return;try{await post(p,b);since=0;log.textContent="";poll()}catch(e){alert(e.message)}}
-run_today.onclick=()=>start("/api/schedule",opt(),"入稿予定表・取り下げ予定表の今日の行を実行します。\n取り下げ予定表の行は Q-mate の原稿を削除します（元に戻せません）。よろしいですか？"+ngNote(PLANS.filter(p=>p.today&&!p.done&&p.check.startsWith("❌"))));
+run_today.onclick=()=>start("/api/schedule",opt(),"入稿予定表・ステータス変更の今日の行を実行します。\nステータス変更で変更後ステータスが「削除」の行は、Q-mate の原稿を削除します（元に戻せません）。よろしいですか？"+ngNote(PLANS.filter(p=>p.today&&!p.done&&p.check.startsWith("❌"))));
 let PLANS=[],TDS=[];
 t_company.onchange=()=>{try{localStorage.setItem("t_company",t_company.value)}catch(e){}};
 test_today.onclick=()=>{const n=PLANS.filter(p=>p.today&&!p.done).length;if(!n)return alert("今日の行で、テストする行がありません");start("/api/preview/run",{today:true},`今日の行 ${n}件 をテストします（入稿はしません）。よろしいですか？`)};
 const ngNote=rows=>rows.length?`\n\n※ 職種名の確認が ❌ の行があります（${rows.map(p=>p.row+"行目").join("、")}）。このまま実行すると、その行は生成で止まります。`:"";
 function runRow(row,status,count){const ng=PLANS.filter(p=>p.row===row&&p.check.startsWith("❌"));start("/api/schedule",{...opt(),row},`入稿予定表 ${row}行目（${status}・${count}件）を実行します。よろしいですか？`+ngNote(ng))}
-function runTdRow(row){start("/api/schedule",{...opt(),takedown_row:row},`取り下げ予定表 ${row}行目を実行します。\nQ-mate の原稿を削除します（元に戻せません）。よろしいですか？`)}
+function runTdRow(row){start("/api/schedule",{...opt(),takedown_row:row},`ステータス変更 ${row}行目を実行します。\n`+((TDS.find(r=>r.row===row)||{}).to==="削除"?"Q-mate の原稿を削除します（元に戻せません）。":"Q-mate の原稿のステータスを変えます。")+"よろしいですか？")}
 const tBody=()=>({company:t_company.value,date_from:t_from.value,date_to:t_to.value,memo:t_memo.value.trim(),keep_memo:t_keep.value.trim(),status:t_status.value,headed:t_headed.checked});
 const span=b=>!b.date_from&&!b.date_to?"全期間":b.date_from===b.date_to?b.date_from:`${b.date_from||"最初"}〜${b.date_to||"最後"}`;
 t_dry.onclick=()=>start("/api/takedown",{...tBody(),dry_run:true});

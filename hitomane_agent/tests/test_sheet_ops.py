@@ -23,32 +23,31 @@ def exported(*rows):
     return Manuscript("取り出し", table(*rows))
 
 
-class TestRead(unittest.TestCase):
-    def test_takedown_rows(self):
-        t = [sheet_ops.TAKEDOWN_HEADERS,
-             ["2026/12/14", "CB", "2026/10/01", "2026/10/31", "残す、A社\nB", "", ""],
-             ["", "", "", "", "", "", ""],
-             ["12/15", "CB", "", "", "", "取り下げ済み", ""]]
-        rows = sheet_ops.read_takedown_plan(t, TODAY)
-        self.assertEqual([r.row for r in rows], [2, 4])
-        self.assertEqual(rows[0].keep, ("残す", "A社", "B"))
-        self.assertIsNone(rows[0].problem())
-        self.assertEqual(rows[1].run_date, date(2026, 12, 15))
-        self.assertIn("掲載開始日", rows[1].problem())
+H = sheet_ops.HEADERS
 
-    def test_status_rows(self):
-        t = [sheet_ops.STATUS_HEADERS,
-             ["2026/12/14", "CB", "メモ1、メモ2", "掲載", "", "", "", ""],
-             ["2026/12/14", "CB", "", "非掲載", "", "", "", ""],
-             ["2026/12/14", "CB", "x", "削除", "", "", "", ""]]
-        rows = sheet_ops.read_status_plan(t, TODAY)
-        self.assertEqual(rows[0].memos, ("メモ1", "メモ2"))
+
+class TestRead(unittest.TestCase):
+    def test_rows(self):
+        t = [H,
+             ["2026/12/14", "CB", "2026/10/01", "2026/10/31", "", "残す、A社\nB", "取り下げ", "", ""],
+             ["", "", "", "", "", "", "", "", ""],
+             ["12/15", "CB", "", "", "メモ1、メモ2", "", "掲載", "変更済み", ""],
+             ["2026/12/14", "CB", "", "", "", "", "", "", ""],
+             ["2026/12/14", "CB", "", "", "x", "", "削除", "", ""]]
+        rows = sheet_ops.read_plan(t, TODAY)
+        self.assertEqual([r.row for r in rows], [2, 4, 5, 6])
+        self.assertEqual(rows[0].keep, ("残す", "A社", "B"))
+        self.assertTrue(rows[0].is_takedown)
         self.assertIsNone(rows[0].problem())
-        self.assertIn("メモに含む文字", rows[1].problem())
+        self.assertEqual((rows[1].run_date, rows[1].memos, rows[1].to_status), (date(2026, 12, 15), ("メモ1", "メモ2"), "掲載"))
+        self.assertIsNone(rows[1].problem())
+        self.assertEqual(rows[1].span(TODAY), (date(2000, 1, 1), TODAY))
         self.assertIn("変更後ステータス", rows[2].problem())
+        self.assertIn("読めません", rows[3].problem())
+        self.assertNotEqual(rows[0].key, rows[1].key)
 
     def test_missing_headers(self):
-        self.assertEqual(sheet_ops.read_takedown_plan([["会社"], ["CB"]], TODAY), [])
+        self.assertEqual(sheet_ops.read_plan([["会社"], ["CB"]], TODAY), [])
 
 
 class TestKeepMemo(unittest.TestCase):
@@ -64,18 +63,26 @@ class TestKeepMemo(unittest.TestCase):
 
 
 class TestRewriteStatus(unittest.TestCase):
-    def go(self, to, *rows, memos=("対象",)):
-        return takedown.rewrite_status(exported(*rows), BRANCH, memos, to, TODAY)
+    def go(self, to, *rows, memos=("対象",), keep=()):
+        cond = takedown.Conditions(date(2000, 1, 1), TODAY, posted_only=False, keep=keep, memos=memos)
+        return takedown.rewrite_status(exported(*rows), cond, BRANCH, to, TODAY)
 
     def test_to_hidden_keeps_dates(self):
         res = self.go("非掲載",
                       row(**{"募集番号": "a", "拠点": "CB株式会社", "開始日": "2026/12/01", "終了日": "2027/12/01", "メモ": "対象"}),
-                      row(**{"募集番号": "b", "拠点": "CB株式会社", "メモ": "ほか"}),
-                      row(**{"募集番号": "c", "拠点": "CB株式会社", "ステータス": "非掲載", "メモ": "対象"}),
-                      row(**{"募集番号": "d", "拠点": "ほかの会社", "メモ": "対象"}))
+                      row(**{"募集番号": "b", "拠点": "CB株式会社", "開始日": "2026/12/01", "メモ": "ほか"}),
+                      row(**{"募集番号": "c", "拠点": "CB株式会社", "開始日": "2026/12/01", "ステータス": "非掲載", "メモ": "対象"}),
+                      row(**{"募集番号": "d", "拠点": "ほかの会社", "開始日": "2026/12/01", "メモ": "対象"}),
+                      row(**{"募集番号": "e", "拠点": "CB株式会社", "開始日": "2026/12/01", "メモ": "対象・残す"}),
+                      keep=("残す",))
         self.assertEqual([(r["募集番号"], r["ステータス"], r["開始日"], r["終了日"]) for r in res.manuscript.rows],
                          [("a", "非掲載", "2026/12/01", "2027/12/01")])
-        self.assertEqual(res.skipped, {"メモが合わない": 1, "すでに非掲載": 1, "拠点が違う": 1})
+        self.assertEqual(res.skipped, {"メモが合わない": 1, "すでに非掲載": 1, "拠点が違う": 1, "残すメモ": 1})
+
+    def test_blank_memos_means_all(self):
+        res = self.go("非掲載", row(**{"募集番号": "a", "拠点": "CB株式会社", "開始日": "2026/12/01", "メモ": "なんでも"}),
+                      memos=())
+        self.assertEqual(len(res.manuscript.rows), 1)
 
     def test_to_posted_redates_expired(self):
         res = self.go("掲載",
@@ -86,10 +93,6 @@ class TestRewriteStatus(unittest.TestCase):
         got = {r["募集番号"]: (r["ステータス"], r["開始日"], r["終了日"]) for r in res.manuscript.rows}
         self.assertEqual(got, {"a": ("掲載", "2026/12/14", "2027/12/14"), "b": ("掲載", "2026/12/01", "2027/12/01")})
         self.assertIn("1件", res.new_date)
-
-    def test_needs_memos(self):
-        with self.assertRaises(ValueError):
-            self.go("掲載", row(), memos=())
 
 
 class FakeSheet:
@@ -128,10 +131,11 @@ class TestSheetOpsCli(unittest.TestCase):
         self.st.jobs = [job("a", "2026/10/01"), job("b", "2026/10/20", memo="残す"), job("c", "2026/11/01", memo="夏"),
                         job("d", "2026/10/15", "非掲載", memo="夏")]
         today = f"{date.today():%Y/%m/%d}"
-        self.book = FakeSheet({
-            "ヒトマネ_取り下げ予定表": [sheet_ops.TAKEDOWN_HEADERS, [today, "canal", "2026/10/01", "2026/10/31", "残す", "", ""]],
-            "ヒトマネ_ステータス変更": [sheet_ops.STATUS_HEADERS, [today, "canal", "夏", "非掲載", "", "", "", ""],
-                                 ["2099/01/01", "canal", "夏", "掲載", "", "", "", ""]]})
+        self.book = FakeSheet({"ヒトマネ_ステータス変更": [
+            H,
+            [today, "canal", "2026/10/01", "2026/10/31", "", "残す", "取り下げ", "", ""],
+            [today, "canal", "", "", "夏", "", "非掲載", "", ""],
+            ["2099/01/01", "canal", "", "", "夏", "", "掲載", "", ""]]})
         d = Path(tempfile.mkdtemp())
         settings = config.load("settings.json")
         settings["hitomane"].update({"timeout_ms": 20000, "poll_interval_ms": 10, "export_poll_times": 5,
@@ -169,7 +173,7 @@ class TestSheetOpsCli(unittest.TestCase):
         code, out = self.run_cli("--dry-run")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.st.imports, [])
-        self.assertEqual(self.result("ヒトマネ_取り下げ予定表", 2), "")
+        self.assertEqual(self.result("ヒトマネ_ステータス変更", 2), "")
         self.assertIn("取り下げる原稿: 1件", out)  # b は残すメモ
         self.assertIn("変える原稿: 1件", out)       # c だけ（d はすでに非掲載）
 
@@ -181,15 +185,14 @@ class TestSheetOpsCli(unittest.TestCase):
         self.assertEqual([(r["募集番号"], r["ステータス"]) for r in td.rows], [("a", "非掲載")])
         stc = read_csv(self.st.imports[1]["file"], "x")
         self.assertEqual([(r["募集番号"], r["ステータス"], r["終了日"]) for r in stc.rows], [("c", "非掲載", "2027/10/01")])
-        self.assertTrue(self.result("ヒトマネ_取り下げ予定表", 2).startswith("取り下げ済み"))
-        self.assertTrue(self.result("ヒトマネ_ステータス変更", 2).startswith("変更済み"))
-        self.assertEqual(self.result("ヒトマネ_ステータス変更", 3), "")  # 実行日が先の行は動かさない
-        # 2回目は実行済みとして飛ばす
-        code, out = self.run_cli()
+        self.assertTrue(self.result("ヒトマネ_ステータス変更", 2).startswith("取り下げ済み"))
+        self.assertTrue(self.result("ヒトマネ_ステータス変更", 3).startswith("変更済み（→非掲載）"))
+        self.assertEqual(self.result("ヒトマネ_ステータス変更", 4), "")  # 実行日が先の行は動かさない
+        code, out = self.run_cli()  # 2回目は実行済みとして飛ばす
         self.assertEqual(len(self.st.imports), 2)
 
-    def test_status_row_only(self):
-        code, out = self.run_cli("--status-row", "3", "--dry-run")
+    def test_one_row_only(self):
+        code, out = self.run_cli("--row", "4", "--dry-run")
         self.assertEqual(code, 0, out)
-        self.assertNotIn("取り下げ予定表 2行目", out)
+        self.assertNotIn("ステータス変更 2行目", out)
         self.assertIn("変える原稿: 1件", out)  # d（非掲載 → 掲載）

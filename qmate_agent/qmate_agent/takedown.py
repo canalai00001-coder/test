@@ -161,8 +161,11 @@ def make_chunks(src, out_dir: Path, label: str, update_type: str, status: str,
 
 def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_run: bool = False,
         log=print, date_from: date | None = None, date_to: date | None = None, memo: str = "",
-        export_status: str | None = None, keep_memo: str = "") -> dict:
+        export_status: str | None = None, keep_memo: str = "", to_status: str = "削除") -> dict:
     """1社分の取り下げ。dry_run なら取り出しとファイル分けまでで止める。結果を dict で返す。
+
+    to_status：削除（取り下げ）のほか、公開／下書き／終了ならステータスを変える（ステータス変更シートの行）。
+    変えるときは原稿の中身をそのまま「更新」で送り返し（status_change と同じ）、すでにそのステータスの原稿は飛ばす。
 
     date_from / date_to：求人メモの作成日がこの期間の原稿だけを取り下げる（どちらも省略で全期間）。
     memo：メモにこの文字を含む原稿だけ（Q-mate のメモ欄にも入れて絞る）。
@@ -172,8 +175,14 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
     from .accounts import qmate_config
 
     td = settings["takedown"]
-    status = export_status or td.get("export_status", "公開")
+    sc = settings.get("status_change", {})
+    change = to_status not in ("", "削除", "取り下げ")
+    if change and to_status not in ("公開", "下書き", "終了"):
+        raise RuntimeError(f"変更後ステータス「{to_status}」が読めません（削除／公開／下書き／終了）")
+    status = export_status or (sc.get("export_status", "全てのステータス") if change else td.get("export_status", "公開"))
     cond = conditions(company, date_from, date_to, memo, status, keep_memo)
+    if change:
+        cond["to"] = to_status
     if not dry_run:
         # さきほど同じ条件で「取り出しと件数の確認」をしていれば、Q-mate から取り出し直さずにそのファイルを使う
         found = find_prepared(cond)
@@ -182,7 +191,7 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
             return use_prepared(found["name"], settings, headed=headed, log=log)
     q = qmate_config(settings, company)  # その会社のログイン情報と CSV取込画面
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    label = f"取り下げ_{company}_{stamp}"
+    label = f"{'ステータス変更' if change else '取り下げ'}_{company}_{stamp}"
     out_dir = out_root / label
     cfg = dict(q, result_poll_times=td.get("result_poll_times", q.get("result_poll_times", 0)))
     up = QmateUploader(cfg, headless=not headed, out_dir=out_dir)
@@ -201,14 +210,21 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
         src.append(up.export_template(status, out_dir / name, memo=qy, log=log))
     keeps = keep_memos(keep_memo)
     keep = row_filter(date_from, date_to, memo, keep_memo) if (date_from or date_to or memo or keeps) else None
-    full_zip = out_dir / f"{label}_取り下げた原稿.zip" if _backup_on(settings) else None
-    chunks, total = make_chunks(src, out_dir, label, td["update_type"], td["status"], td.get("chunk_rows", 10000),
-                                keep=keep, slim=td.get("slim_csv", False), full_zip=full_zip, **settings["csv"])
+    full_zip = out_dir / f"{label}_取り下げた原稿.zip" if _backup_on(settings) and not change else None
+    if change:
+        chunks, total = make_chunks(src, out_dir, label, sc.get("update_type", "更新"), to_status,
+                                    td.get("chunk_rows", 10000), keep=keep, skip_status=to_status, **settings["csv"])
+    else:
+        chunks, total = make_chunks(src, out_dir, label, td["update_type"], td["status"], td.get("chunk_rows", 10000),
+                                    keep=keep, slim=td.get("slim_csv", False), full_zip=full_zip, **settings["csv"])
     kept = keep.kept if keep else 0
-    log(f"取り下げる原稿: {total}件（{len(chunks)}ファイルに分けました）"
+    log((f"「{to_status}」に変える原稿: {total}件（すでに「{to_status}」の原稿は飛ばします。" if change else
+         f"取り下げる原稿: {total}件（") + f"{len(chunks)}ファイルに分けました）"
         + (f"。残すメモ（{'、'.join(keeps)}）に当たる {kept}件 は残します" if keeps else ""))
     result = {"company": company, "count": total, "files": [str(c) for c in chunks], "uploaded": 0,
               "span": span, "memo": query, "kept": kept, "at": datetime.now().isoformat(timespec="seconds")}
+    if change:
+        result["to"] = to_status
     if full_zip and full_zip.exists():
         result["backup"] = str(full_zip)
     if dry_run:
@@ -219,12 +235,13 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
     if not chunks:
         return result
     for i, path in enumerate(chunks, start=1):
-        log(f"取り下げ {i}/{len(chunks)}: {path.name}")
+        log(f"{'ステータス変更' if change else '取り下げ'} {i}/{len(chunks)}: {path.name}")
         r = up.upload(path, path.stem)
         if not r.ok:
-            raise RuntimeError(f"取り下げの取り込みに失敗しました（{path.name}）: {r.message}")
+            raise RuntimeError(f"{'ステータス変更' if change else '取り下げ'}の取り込みに失敗しました（{path.name}）: {r.message}")
         result["uploaded"] = i
-    _backup(result.get("backup"), settings, log)
+    if not change:
+        _backup(result.get("backup"), settings, log)
     return result
 
 
