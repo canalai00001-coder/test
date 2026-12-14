@@ -43,6 +43,16 @@ const QMATE_PLAN_COOLDOWN_DAYS = 30; // 生成側（Code.gs の COOLDOWN_DAYS）
 const QMATE_PLAN_CHECK_HEADER = '職種名の確認';
 const QMATE_PLAN_NG_COLOR = '#F4CCCC';
 const QMATE_PLAN_NONE = '（使える職種名がありません）';
+const QMATE_PLAN_TRIGGER_KEY = 'QMATE_PLAN_TRIGGER_UIDS'; // 働かせるトリガーの番号（setup で書く）
+
+// トリガーから呼ばれたとき、setup で覚えたトリガーなら true。
+// メニューや手動実行（e が無い・triggerUid が無い）と、まだ覚えていないとき（古い setup のまま）は true。
+function qmatePlanIsMine_(e) {
+  if (!e || !e.triggerUid) return true;
+  const saved = PropertiesService.getScriptProperties().getProperty(QMATE_PLAN_TRIGGER_KEY);
+  if (!saved) return true;
+  return saved.split(',').indexOf(String(e.triggerUid)) >= 0;
+}
 
 function setupQmatePlanHelper() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -51,10 +61,16 @@ function setupQmatePlanHelper() {
     if (mine.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
   // 土台を開く必要があるため、普通の onEdit ではなく「インストール型」の編集時トリガーにする
-  ScriptApp.newTrigger('qmatePlanOnEdit').forSpreadsheet(ss).onEdit().create();
-  // Code.gs に onOpen があるので、メニューはインストール型の起動時トリガーで足す
-  ScriptApp.newTrigger('qmatePlanOnOpen').forSpreadsheet(ss).onOpen().create();
-  ScriptApp.newTrigger('qmatePlanCheckAll').timeBased().everyDays(1).atHour(6).create();
+  const created = [
+    ScriptApp.newTrigger('qmatePlanOnEdit').forSpreadsheet(ss).onEdit().create(),
+    // Code.gs に onOpen があるので、メニューはインストール型の起動時トリガーで足す
+    ScriptApp.newTrigger('qmatePlanOnOpen').forSpreadsheet(ss).onOpen().create(),
+    ScriptApp.newTrigger('qmatePlanCheckAll').timeBased().everyDays(1).atHour(6).create(),
+  ];
+  // 今作った3つだけを「本物」として覚える。ほかの人が前に作ったトリガー（本人しか消せない）は、
+  // 動いても qmatePlanIsMine_ で何もせずに終わる。最後に setup を実行した人のトリガーだけが働く。
+  PropertiesService.getScriptProperties().setProperty(
+    QMATE_PLAN_TRIGGER_KEY, created.map(t => t.getUniqueId()).join(','));
   qmatePlanCleanListSheet_();
 
   const sh = ss.getSheetByName(QMATE_PLAN_SHEET_NAME);
@@ -63,7 +79,8 @@ function setupQmatePlanHelper() {
   ss.toast('入稿予定表の入力補助を設定しました', 'Q-mate', 5);
 }
 
-function qmatePlanOnOpen() {
+function qmatePlanOnOpen(e) {
+  if (!qmatePlanIsMine_(e)) return; // 前の人が作った残りのトリガーなら何もしない
   try {
     SpreadsheetApp.getUi().createMenu('入稿予定表')
       .addItem('職種名の確認をやり直す', 'qmatePlanCheckAll')
@@ -74,7 +91,8 @@ function qmatePlanOnOpen() {
 }
 
 // 全部の行のプルダウンと「職種名の確認」を作り直す（毎朝6時・メニューから）
-function qmatePlanCheckAll() {
+function qmatePlanCheckAll(e) {
+  if (!qmatePlanIsMine_(e)) return; // 前の人が作った残りのトリガーなら何もしない
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(QMATE_PLAN_SHEET_NAME);
   if (!sh) return;
   qmatePlanUpdate_(sh, qmatePlanColumns_(sh), { standby: true }); // スタンバイキーワードの候補も読み直す
@@ -86,6 +104,7 @@ function qmatePlanCheckAll() {
 }
 
 function qmatePlanOnEdit(e) {
+  if (!qmatePlanIsMine_(e)) return; // 前の人が作った残りのトリガーなら何もしない
   // ヒトマネの入稿予定表（同じブックの「ヒトマネ_入稿予定表」）なら、hitomane_plan_helper.gs の処理に回す
   try {
     if (typeof hmPlanOnEdit_ === 'function' && hmPlanOnEdit_(e)) return;
