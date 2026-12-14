@@ -8,7 +8,7 @@
   「分類」で選んだ範囲を読む（土台の 6重め/7軽め シートは使わない）
 - 職種名は勤務地ごとにランダム。同じ会社の同じ勤務地では、一度使った職種名は使わない（会社×勤務地×職種名の使用履歴）
 - 職種名指定（空欄=ランダム）、勤務地_都道府県・勤務地_市区町村（空欄=全部）で絞れる
-- 画像は3枚（1枚目=画像カテゴリー、2枚目=転職サポート、3枚目=社名入り_<会社名>）
+- 画像は3枚（1枚目=画像カテゴリー、2枚目=転職サポート、3枚目=社名入り_<会社名>）。社名入りの列が空の会社は1枚目だけ
 - 募集職種は「急募／職種名／F列の語／H列の語／タイトル末尾ワード」（タイトル編集シートの4行目から。100文字まで）
 - お仕事内容の前後に「お仕事内容上」「お仕事内容下」の文を付ける
 - 給与パターンに「25万」などが使える（下限を 250000〜259999 からランダム、上限は下限×1.25）
@@ -465,13 +465,15 @@ def generate_batch(base: Base, t: g.Target, entry_prefix: str, reader, rnd: rand
                  or next((k for k in bank.images_by_category if content_category and content_category in k), None)
                  or next(iter(bank.images_by_category), None))
     images = bank.images_by_category.get(image_key) or []
-    support = [rename_image(t.company, x) for x in bank.images_by_category.get(IMAGE_SUPPORT_COLUMN) or []]
-    if not support:
-        raise g.GenerateError(f"土台の「画像」シートに「{IMAGE_SUPPORT_COLUMN}」列が無いか、画像名が入っていません")
+    # 社名入りの列が空の会社は、通常と同じく画像カテゴリーの1枚だけにする（転職サポート・社名入りは付けない）。
+    # 社名入り・転職サポートの画像がヒトマネの画像マスタに無い会社がある（エイトビィ。担当者 2026-12-14）
     company_key = IMAGE_COMPANY_PREFIX + t.company
     company_images = bank.images_by_category.get(company_key) or []
-    if not company_images:
-        raise g.GenerateError(f"土台の「画像」シートに「{company_key}」列が無いか、画像名が入っていません")
+    support = []
+    if company_images:
+        support = [rename_image(t.company, x) for x in bank.images_by_category.get(IMAGE_SUPPORT_COLUMN) or []]
+        if not support:
+            raise g.GenerateError(f"土台の「画像」シートに「{IMAGE_SUPPORT_COLUMN}」列が無いか、画像名が入っていません")
 
     salary = salary_picker(bank, t.salary_pattern, count, rnd)
     keys = part_keys(bank, t.night_shift)
@@ -497,7 +499,9 @@ def generate_batch(base: Base, t: g.Target, entry_prefix: str, reader, rnd: rand
             code = number(offset)
 
             def make(p=p, e=e, content=content, code=code):  # 選び直すたびに画像・給与（と勤務時間）を引き直す
-                imgs = [rnd.choice(images) if images else "", rnd.choice(support), rnd.choice(company_images)]
+                imgs = [rnd.choice(images) if images else ""]
+                if company_images:
+                    imgs += [rnd.choice(support), rnd.choice(company_images)]
                 sal = salary()
                 if is_new:
                     r = build_new_row(base, e["title"], content, content_category, t, company, p["loc"], imgs, sal,

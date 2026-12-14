@@ -103,8 +103,13 @@ class TestNewFormat(unittest.TestCase):
         self.assertEqual(len({r["基本給_最低額"] for r in as_dicts(res)}), 3)
 
     def test_missing_company_images(self):
-        _, [res] = run([target(company="株式会社エイトビィ")])
-        self.assertIn("社名入り_株式会社エイトビィ", res.error)
+        # 社名入りの列が空の会社は、通常と同じく画像カテゴリーの1枚だけ（担当者 2026-12-14。エイトビィ）
+        base = s.shisaku_base()
+        del base.bank.images_by_category[f"社名入り_{CB}"]
+        _, [res] = run([target()], base)
+        self.assertEqual(res.error, "")
+        r = as_dicts(res)[0]
+        self.assertEqual((r["画像名1"], r["画像名2"], r["画像名3"], r["画像名一覧用"]), ("製造(1)", "", "", "製造(1)"))
 
     def test_continuation(self):
         cont = {}
