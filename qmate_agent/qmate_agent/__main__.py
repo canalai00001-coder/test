@@ -500,7 +500,7 @@ def _generate_locally(p, c, t, settings, rules, today, run_id, args, record_usag
         employment=v["雇用形態"], update_type=v["更新種別"], status=v["ステータス"], image_category=v["画像カテゴリー"],
         salary_pattern=v["給与パターン"], night=v["夜勤の有無"], standby_keyword=v["スタンバイキーワード"],
         title_measure=v.get("タイトル(施策)", ""), box_word=v["求人ボックスワード"], title_choice=v["職種名選択"],
-        created=today)
+        title_pattern=getattr(p, "title_pattern", ""), created=today)
     req.salary_rule = _salary_rule(settings, rules, c, p, req)
     print(f"ツールで原稿を生成します（{c}用の土台を使用）")
     result = generator.run(settings, t, req, record_usage=record_usage, ignore_cooldown=ignore_cooldown,
@@ -627,7 +627,8 @@ def _preview_one(settings: dict, rules: dict, p) -> int:
         return 1
     print(f"入稿予定表 {p.row}行目をテストします（入稿・使用履歴の記録・実行結果の書き込みはしません）")
     print(f"  {p.company} / {p.category} / {p.night_label} / {c} / {p.count}件 / "
-          f"ステータス {p.status or t.get('defaults', {}).get('ステータス')}")
+          f"ステータス {p.status or t.get('defaults', {}).get('ステータス')}"
+          + (f" / タイトルパターン {p.title_pattern}" if getattr(p, "title_pattern", "") else ""))
     today, run_id = date.today(), datetime.now().strftime("%H%M")
     opts = SimpleNamespace(status=None, count=None, dry_run=True)
     try:

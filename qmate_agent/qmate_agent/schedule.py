@@ -65,6 +65,7 @@ class PlanRow:
     title_choice: str = ""  # 6重め・7軽めの職種名選択（「7軽め｜防犯カメラの検査」または職種名だけ）
     standby_keyword: str = ""  # スタンバイキーワード（空欄なら GAS が自動で選ぶ）
     box_word: str = ""         # 求人ボックスワード（空欄なら settings.json の defaults）
+    title_pattern: str = ""    # タイトルパターン（Q-mate_タイトル編集のパターン名。空欄なら今までの作り方）
 
     @property
     def night(self) -> bool:
@@ -80,7 +81,7 @@ class PlanRow:
         d = self.run_date.isoformat() if self.run_date else "日付なし"
         return "|".join([str(self.row), d, self.company, self.category, self.night_shift,
                          str(self.count), self.commute, self.employment, self.status, self.title_choice,
-                         self.standby_keyword, self.box_word])
+                         self.standby_keyword, self.box_word] + ([self.title_pattern] if self.title_pattern else []))
 
 
 def parse_date(s, today: date) -> date | None:
@@ -108,7 +109,8 @@ def read_plan(table: list[list[str]], today: date) -> list[PlanRow]:
     head = [header_name(h) for h in table[0]]
     col = {n: head.index(n) for n in ("実行日", "会社", "職種", "夜勤有無", "原稿数")}
     # あとから足した列。無ければ空欄として扱う
-    for n in ("通勤/入寮", "雇用形態", "入稿ステータス", "職種名選択", "スタンバイキーワード", "求人ボックスワード"):
+    for n in ("通勤/入寮", "雇用形態", "入稿ステータス", "職種名選択", "スタンバイキーワード", "求人ボックスワード",
+              "タイトルパターン"):
         if n in head:
             col[n] = head.index(n)
     rows = []
@@ -121,7 +123,8 @@ def read_plan(table: list[list[str]], today: date) -> list[PlanRow]:
         rows.append(PlanRow(i, parse_date(raw_date, today), get("会社"), get("職種"),
                             night_shift_of(get("夜勤有無")), count,
                             get("通勤/入寮"), employment_type(get("雇用形態")), get("入稿ステータス"),
-                            get("職種名選択"), get("スタンバイキーワード"), get("求人ボックスワード")))
+                            get("職種名選択"), get("スタンバイキーワード"), get("求人ボックスワード"),
+                            get("タイトルパターン")))
     return rows
 
 

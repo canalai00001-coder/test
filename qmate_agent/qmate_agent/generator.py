@@ -43,7 +43,7 @@ USAGE_SHEET = "アカウント×職種名_使用履歴"
 # 原稿の材料ではないので読まないシート（GAS の buildContentBank_ と同じもの＋このツールが作ったシート）
 SKIP_EXACT = {"マニュアル", "スタンバイタイトル", "実行設定", USAGE_SHEET, "_プルダウン用リスト（自動生成・編集不要）",
               "検品シート", "入稿予定表", "Q-mate_入稿予定表", "取り下げ予定表", "Q-mate_取り下げ予定表",
-              "掲載状況変更", "Q-mate_ステータス変更", "AIチェック結果",
+              "掲載状況変更", "Q-mate_ステータス変更", "AIチェック結果", "Q-mate_タイトル編集",
               "Q-mateログイン情報"}
 # 「【ArK_製造】応募資格・…」のような会社専用のシートは、共通の文例としては読まない（ほかの会社の原稿に混ざるため）。
 # その会社の原稿を作るときだけ、共通の応募資格・…シートの代わりに使う（load_bank の company）
@@ -110,6 +110,7 @@ class Bank:
     nyuryo_titles: list = field(default_factory=list)    # 入寮用：入寮タイトルシート（T列の部品）
     hourly: list = field(default_factory=list)           # 入寮用：給与（時給）シート [{'lower','upper','template'}]
     error_cells: dict = field(default_factory=dict)      # {シート名: #REF! などのエラー値だったセルの数}（文例には使わない）
+    title_pattern: object = None                         # 予定表で選んだタイトルパターン（title_pattern.TitlePattern）
 
 
 def skip_sheet(name: str, dorm: bool = False) -> bool:
@@ -531,6 +532,7 @@ class Request:
     title_measure: str = ""
     box_word: str = ""     # 求人ボックスワード（重複対策ワード）
     title_choice: str = "" # 6重め/7軽めの職種名選択
+    title_pattern: str = ""  # 入稿予定表の「タイトルパターン」（Q-mate_タイトル編集のパターン名。空欄なら今までの作り方）
     created: date | None = None
     salary_rule: dict | None = None  # 給与設定シートの行（salary.parse の1件）。あれば給与パターンより優先
 
@@ -781,7 +783,9 @@ class Generator:
         row["雇用形態|必須"] = req.employment
         shift = "二交代・夜勤あり" if is_night(req.night) else "二交代・夜勤なし"
         row["職種名|必須"] = f"＜{standby_title or title}＞{shift}・{standby}" if standby else f"＜{standby_title or title}＞{shift}"
-        if title_measure_kind(req.title_measure) == 2:
+        if bank.title_pattern is not None:
+            row["求人ボックス用職種名"] = self.pattern_title(bank.title_pattern, title, shift, req.box_word)
+        elif title_measure_kind(req.title_measure) == 2:
             m2 = bank.measure2
             end = req.box_word or bank.dedup_word or ""
             if m2["fixed1"] or m2["benefit"] or m2["fixed2"]:
@@ -1026,6 +1030,53 @@ class Generator:
             loc[0] + loc[1], company.get("求人メモ用会社名") or company.get("会社名", "")])
 
     # ---- 求人ボックス用職種名（T列） ----
+    def pattern_title(self, p, title: str, shift: str, box_word: str) -> str:
+        """タイトルパターン（Q-mate_タイトル編集）で組み立てる。50文字の合わせ方は measure2_title と同じ考え方：
+        部品を選び直す → いちばん短い言葉 → 求人ボックスワードを外す → くり返す部品を減らす（職種名・夜勤は残す）。"""
+        from .title_pattern import render
+        box = box_word or (self.pick(p.pools["求人ボックスワード"]) if p.pools.get("求人ボックスワード") else "")
+        rep_pool = p.pools.get(p.repeat, []) if p.repeat else []
+        choosable = [n for n in p.parts if p.pools.get(n) and n not in ("求人ボックスワード", p.repeat)]
+        shortest = {n: min(p.pools[n], key=len) for n in choosable}
+        min_rep = [min(rep_pool, key=len)] if rep_pool else []
+
+        def make(choice, reps, end):
+            return render(p.template, {**choice, "職種名": title, "夜勤": shift, "求人ボックスワード": end,
+                                       **({p.repeat: reps} if p.repeat else {})})
+        fits = lambda choice, reps, end: js_len(make(choice, reps, end)) <= TITLE_LIMIT
+        chosen = None
+        for end in dict.fromkeys([box, ""]):
+            for _ in range(30):
+                c = {n: self.pick(p.pools[n]) for n in choosable}
+                if fits(c, min_rep, end):
+                    chosen = (c, end)
+                    break
+            if not chosen and fits(shortest, min_rep, end):
+                chosen = (shortest, end)
+            if chosen:
+                break
+        if not chosen:  # くり返す部品を1つも入れなくても入らない：いちばん短い形のまま（チェックで50文字超えを知らせる）
+            return make(shortest, [], "")
+        c, end = chosen
+        reps = []
+        if rep_pool:
+            ok = [x for x in rep_pool if fits(c, [x], end)]
+            if ok:
+                reps.append(self.pick(ok))
+            used, misses, tries = set(), 0, 0
+            while reps and len(reps) < p.repeat_max and tries < min(len(rep_pool), 60) * 2 and misses < 12:
+                tries += 1
+                i = int(self.rng.random() * len(rep_pool))
+                if i in used or rep_pool[i] in reps:
+                    continue
+                used.add(i)
+                if fits(c, reps + [rep_pool[i]], end):
+                    reps.append(rep_pool[i])
+                    misses = 0
+                else:
+                    misses += 1
+        return make(c, reps, end)
+
     def measure1_title(self, cache: dict, title: str, shift: str, dedup: str) -> str:
         if title not in cache:
             with_d, without_d = [], []
@@ -1125,9 +1176,16 @@ def run(settings: dict, target: dict, req: Request, *, record_usage: bool = True
     from . import location_rules
     bank.location_rules = location_rules.load(settings, "Q-mate", log=log)
     commute = ("入寮" if dorm else "通勤") if dorm is not None else req.commute
+    warnings = []
+    if req.title_pattern:
+        if commute == "入寮":
+            warnings.append(f"⚠️タイトルパターン「{req.title_pattern}」は通勤用だけの機能です。入寮は今までどおりの作り方で作りました")
+        else:
+            bank.title_pattern = load_title_pattern(main, base, req.title_pattern, log=log)
     usage = read_title_usage(settings, target, commute, base=base, log=log)
     gen = Generator(bank, usage, rng=rng)
     result = gen.generate(req, ignore_cooldown=ignore_cooldown)
+    result.warnings[:0] = warnings
     for name, n in bank.error_cells.items():
         result.warnings.append(f"⚠️土台の「{name}」シートに、読めていないセル（#REF! など）が{n}個あります。"
                                "その文例は使っていません。IMPORTRANGE の参照先を確かめてください")
@@ -1135,6 +1193,34 @@ def run(settings: dict, target: dict, req: Request, *, record_usage: bool = True
         record_title_usage(settings, target, commute, req.company, req.category, result.title_counts, gen.now,
                            base=base, usage=usage, log=log)
     return result
+
+
+def load_title_pattern(main, base, name: str, log=print):
+    """本体の「Q-mate_タイトル編集」から name のパターンを読み、土台の「部品のシート」から部品の言葉を集める。
+    見つからない・書き方が誤っているときは ValueError（その行は作らない）。"""
+    from . import title_pattern as tp
+    try:
+        table = main._ws(tp.SHEET).get_all_values()
+    except Exception as e:
+        raise ValueError(f"本体に「{tp.SHEET}」シートがありません（{type(e).__name__}）") from e
+    p = tp.read_patterns(table).get(name)
+    if p is None:
+        raise ValueError(f"「{tp.SHEET}」にタイトルパターン「{name}」がありません")
+    bad = p.problems()
+    if bad:
+        raise ValueError(f"タイトルパターン「{name}」の登録を直してください：" + "／".join(bad))
+    if p.columns:
+        src = next((get for n, get in base.sources() if n.strip() == p.sheet.strip()), None)
+        if src is None:
+            raise ValueError(f"タイトルパターン「{name}」の部品のシート「{p.sheet}」が土台にありません")
+        tp.load_pools(p, src() or [])
+        empty = [n for n, pool in p.pools.items() if not pool and n != "求人ボックスワード"]
+        if empty:
+            raise ValueError(f"タイトルパターン「{name}」：部品のシート「{p.sheet}」の" +
+                             "・".join(f"{n}（{tp.col_letter(p.columns[n])}列）" for n in empty) + " に言葉がありません")
+    log(f"タイトルはパターン「{name}」で作ります：{p.template}（" +
+        "、".join(f"{n} {len(v)}種類" for n, v in p.pools.items()) + "）")
+    return p
 
 
 def read_title_usage(settings: dict, target: dict, commute: str, base=None, log=print) -> list:
