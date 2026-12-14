@@ -263,8 +263,10 @@ class App:
         cond = takedown.Conditions(takedown.parse_day(body["from"]), takedown.parse_day(body["to"]))
         if cond.start_from > cond.start_to:
             raise ValueError("期間の「から」が「まで」より後です")
+        from . import sheet_ops
+        cond = takedown.Conditions(cond.start_from, cond.start_to, keep=sheet_ops.split_memos(body.get("keep", "")))
         args = ["takedown", "--company", c["code"], "--from", f"{cond.start_from:%Y/%m/%d}",
-                "--to", f"{cond.start_to:%Y/%m/%d}"]
+                "--to", f"{cond.start_to:%Y/%m/%d}"] + (["--keep", "、".join(cond.keep)] if cond.keep else [])
         if body.get("prepare_only"):
             return f"取り下げの確認：{c['company']}・{cond.describe()}", args + ["--prepare-only"]
         p = takedown.find_prepared(c["code"], cond, date.today())
@@ -273,6 +275,51 @@ class App:
         if not p["rows"]:
             raise RuntimeError("取り下げる原稿がありません")
         return f"取り下げ：{c['company']}・{cond.describe()}（{p['rows']}件）", args + ["--yes"]
+
+    def sheet_ops(self) -> dict:
+        """ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更の行（無いシートは exists=False）。"""
+        import gspread
+
+        from . import sheet_ops
+        settings = self._settings()
+        ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
+        today = datetime.now().date()
+        finished = sheet_ops.done()
+        out = {"today": f"{today:%Y/%m/%d}"}
+        d = lambda v: f"{v:%Y/%m/%d}" if v else ""
+        for key, sheet, read in (("takedown", sheet_ops.TAKEDOWN_SHEET, sheet_ops.read_takedown_plan),
+                                 ("status", sheet_ops.STATUS_SHEET, sheet_ops.read_status_plan)):
+            try:
+                rows = read(ai.worksheet(sheet).get_all_values(), today)
+            except gspread.WorksheetNotFound:
+                out[key] = {"exists": False, "sheet": sheet, "rows": []}
+                continue
+            items = []
+            for r in rows:
+                what = (f"掲載開始日 {d(r.start_from)}〜{d(r.start_to)}" + (f"・残すメモ「{'、'.join(r.keep)}」" if r.keep else "")
+                        if key == "takedown" else
+                        f"メモに「{'、'.join(r.memos)}」→ {r.to_status}"
+                        + (f"・掲載開始日 {d(r.start_from)}〜{d(r.start_to)}" if r.start_from or r.start_to else ""))
+                items.append({"row": r.row, "date": d(r.run_date) or "（日付なし）", "today": r.run_date == today,
+                              "company": r.company, "what": what, "result": r.result,
+                              "done": r.key in finished, "problem": r.problem() or ""})
+            out[key] = {"exists": True, "sheet": sheet, "rows": items}
+        return out
+
+    def sheet_ops_args(self, body: dict) -> tuple[str, list[str]]:
+        from . import sheet_ops
+        args = ["sheet-ops", "--yes"]
+        if body.get("takedown_row"):
+            args += ["--takedown-row", str(int(body["takedown_row"]))]
+            what = f"{sheet_ops.TAKEDOWN_SHEET} {int(body['takedown_row'])}行目"
+        elif body.get("status_row"):
+            args += ["--status-row", str(int(body["status_row"]))]
+            what = f"{sheet_ops.STATUS_SHEET} {int(body['status_row'])}行目"
+        else:
+            what = "取り下げ予定表・ステータス変更の今日の行"
+        if body.get("dry_run"):
+            args.append("--dry-run")
+        return f"{what}を{'確認' if body.get('dry_run') else '実行'}", args
 
     def prepared(self, code: str) -> list[dict]:
         from datetime import date
@@ -284,7 +331,7 @@ class App:
         """これまでの取り下げ（新しい順）。code があればその会社のものだけ。"""
         p = config.STATE_DIR / "takedown.json"
         rows = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
-        return [{k: r.get(k) for k in ("at", "company", "login_id", "conditions", "rows", "ok")}
+        return [{k: r.get(k) for k in ("at", "company", "login_id", "conditions", "rows", "ok", "kind")}
                 for r in reversed(rows) if not code or r.get("account") == code]
 
     # ---- 上の帯・入稿タブ ----
@@ -462,11 +509,20 @@ tr.today td{background:#fff8c5}.coname{display:inline-block;background:#ddf4ff;c
     <div id="gens">読み込んでいます…</div></div>
 </section>
 <section id="takedown">
+  <div class="card"><h2>予定表からの取り下げ・ステータス変更</h2>
+    <p class="note">ブックの「<span id="so_td_name">ヒトマネ_取り下げ予定表</span>」「<span id="so_st_name">ヒトマネ_ステータス変更</span>」の行です（Q-mate の Q-mate_取り下げ予定表・Q-mate_ステータス変更 と同じ形）。黄色の行が今日の行です。<br>
+    取り下げ：掲載開始日が期間内の掲載中の原稿を、開始日・終了日を2年前・非掲載にします（残すメモを含む原稿は残します）。<br>
+    ステータス変更：メモに指定の文字を含む原稿を「掲載」か「非掲載」にします（日付は変えないので戻せます。掲載に戻すとき、終了日が過ぎていれば開始日を今日・終了日を1年後にします）。<br>
+    会社は、上の「会社」ではなく行の「会社」に入れます。</p>
+    <div id="so_list">読み込んでいます…</div>
+    <div class="row"><button class="btn" onclick="soRun(null,null,true)">今日の行を確認だけ（ヒトマネは変えない）</button><button class="btn danger" onclick="soRun(null,null,false)">今日の行を実行</button>
+      <button class="btn" onclick="loadSheetOps()">読み直す</button><button class="btn" onclick="start('/api/ops_sheets',{},'取り下げ予定表とステータス変更のシートを作ります（あれば見出しを整えます。入っている行は消しません）。よろしいですか？')">シートを作る・整える</button></div></div>
   <div class="card"><h2>原稿の取り下げ <span class="coname co_name"></span></h2>
     <p class="note">上で選んだ会社の、掲載開始日がこの期間の掲載中の原稿を取り下げます（開始日・終了日を2年前、ステータスを非掲載にして取り込み直します）。<br>
     先に「確認だけ」で件数を見てから、「取り下げる」を押してください。「取り下げる」は、今日・同じ会社・同じ期間の「確認だけ」のファイルを使います。</p>
     <div class="row"><label>掲載開始日（から）<input id="t_from" placeholder="2026/10/01" size="12"></label>
-      <label>掲載開始日（まで）<input id="t_to" placeholder="2026/10/31" size="12"></label></div>
+      <label>掲載開始日（まで）<input id="t_to" placeholder="2026/10/31" size="12"></label>
+      <label>残すメモ（メモにこの文字を含む原稿は残す・「、」区切り）<input id="t_keep" placeholder="空欄なら全部" size="24"></label></div>
     <div class="row"><button class="btn" id="t_dry">確認だけ（ヒトマネは変えない）</button><button class="btn danger" id="t_run">取り下げる</button></div></div>
   <div class="card"><h2>今日の確認 <span class="coname co_name"></span></h2><div id="prepared">読み込んでいます…</div></div>
   <div class="card"><h2>取り下げの記録 <span class="coname co_name"></span></h2><div id="t_history">読み込んでいます…</div></div>
@@ -506,7 +562,7 @@ const coName=()=>(COS.find(c=>c.code===CO())||{}).company||"";
 const withCo=p=>p+(p.includes("?")?"&":"?")+"company="+encodeURIComponent(CO());
 const needCo=()=>{if(!CO()){alert("上の「会社」で会社を選んでください");return false}return true};
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button,section").forEach(x=>x.classList.remove("on"));b.classList.add("on");document.getElementById(b.dataset.tab).classList.add("on");
-  if(b.dataset.tab==="make"){loadSched();loadPlan()}if(b.dataset.tab==="check")loadChecks();if(b.dataset.tab==="update")checkUpdate();if(b.dataset.tab==="takedown")loadTakedown();if(b.dataset.tab==="companies")loadCompanies()});
+  if(b.dataset.tab==="make"){loadSched();loadPlan()}if(b.dataset.tab==="check")loadChecks();if(b.dataset.tab==="update")checkUpdate();if(b.dataset.tab==="takedown"){loadTakedown();loadSheetOps()}if(b.dataset.tab==="companies")loadCompanies()});
 
 function showCompanies(){const cur=CO();let saved="";try{saved=localStorage.getItem("company")||""}catch(e){}
   company.innerHTML=COS.length?'<option value="">会社を選んでください</option>'+COS.map(c=>`<option value="${esc(c.code)}">${esc(c.company)}（${esc(c.code)}）</option>`).join(""):'<option value="">会社がありません（会社タブを見てください）</option>';
@@ -573,7 +629,16 @@ async function upload(name,b,gen=false,planCo=""){if(!needCo())return;const co=C
    const msg=`【${r.company}】に ${name} を取り込みます。\n\n入れる会社：${r.company}（拠点：${r.branches}）\n原稿 ${num(r.rows)}件（チェック ${r.status}）\n${r.note}`+(r.status==="要確認"?"\n\n注意の指摘があります。チェック結果を確かめましたか？":"")+"\n\n会社が合っているか確かめてください。取り込みますか？";
    await start("/api/upload",{name,company:co,generated:gen},msg)}catch(e){alert("確認できませんでした："+e.message)}finally{loadSheets();loadGens();loadCompanies()}}
 
-const tBody=()=>({from:t_from.value.trim(),to:t_to.value.trim(),company:CO()});
+const tBody=()=>({from:t_from.value.trim(),to:t_to.value.trim(),keep:t_keep.value.trim(),company:CO()});
+function soTable(d,kind){if(!d.exists)return `<p class="note">「${esc(d.sheet)}」シートはまだありません（「シートを作る・整える」で作れます）</p>`;
+  if(!d.rows.length)return `<p class="note">「${esc(d.sheet)}」に行がありません</p>`;
+  return `<h3>${esc(d.sheet)}</h3><table><tr><th>行</th><th>実行日</th><th>会社</th><th>内容</th><th>実行結果</th><th></th></tr>`+d.rows.map(r=>`<tr style="${r.today?"background:#fff8d6":""}"><td>${r.row}</td><td>${esc(r.date)}</td><td>${esc(r.company)}</td>
+   <td>${esc(r.what)}${r.problem?`<br><span class="ng">${esc(r.problem)}</span>`:""}</td><td>${esc(r.result)}${r.done?' <span class="ok">（このPCで実行済み）</span>':""}</td>
+   <td><button class="btn" onclick="soRun('${kind}',${r.row},true)">確認だけ</button> <button class="btn danger" onclick="soRun('${kind}',${r.row},false)">実行</button></td></tr>`).join("")+"</table>"}
+async function loadSheetOps(){so_list.textContent="読み込んでいます…";try{const d=await api("/api/sheet_ops");so_td_name.textContent=d.takedown.sheet;so_st_name.textContent=d.status.sheet;
+  so_list.innerHTML=soTable(d.takedown,"takedown")+soTable(d.status,"status")}catch(e){so_list.innerHTML=`<span class="ng">${esc(e.message)}</span>`}}
+function soRun(kind,row,dry){const b={dry_run:dry};if(kind)b[kind+"_row"]=row;const what=row?`${kind==="takedown"?"取り下げ予定表":"ステータス変更"} ${row}行目`:"取り下げ予定表・ステータス変更の今日の行";
+  start("/api/sheet_ops",b,dry?`${what}を確認します（取り出して件数を見るだけで、ヒトマネは変えません）。よろしいですか？`:`${what}を実行します。\nヒトマネの原稿を書き換えます（取り下げた原稿は、放っておくと削除扱いになります）。よろしいですか？`)}
 t_dry.onclick=()=>{if(!needCo())return;const b=tBody();if(!b.from||!b.to)return alert("掲載開始日の期間を入れてください");start("/api/takedown",{...b,prepare_only:true})};
 t_run.onclick=async()=>{if(!needCo())return;const b=tBody();if(!b.from||!b.to)return alert("掲載開始日の期間を入れてください");
   try{const p=await post("/api/takedown",{...b,preview:true});
@@ -586,7 +651,7 @@ async function loadTakedown(){if(!CO()){prepared.innerHTML=t_history.innerHTML='
    <td><button class="btn" data-f="${esc(p.from)}" data-t="${esc(p.to)}" onclick="useRange(this.dataset.f,this.dataset.t)">この期間を入れる</button></td></tr>`).join("")+"</table>"
    :'<div class="empty">この会社では、今日はまだ「確認だけ」をしていません</div>'}catch(e){prepared.innerHTML=`<span class="ng">${esc(e.message)}</span>`}
   try{const h=await api(withCo("/api/takedown/history"));
-  t_history.innerHTML=h.length?"<table><tr><th>実行した時刻</th><th>ログインID</th><th>条件</th><th>件数</th><th>結果</th></tr>"+h.map(r=>`<tr><td>${when(r.at)}</td><td>${esc(r.login_id)}</td><td>${esc(r.conditions)}</td><td>${num(r.rows)}件</td>
+  t_history.innerHTML=h.length?"<table><tr><th>実行した時刻</th><th>ログインID</th><th>条件</th><th>件数</th><th>結果</th></tr>"+h.map(r=>`<tr><td>${when(r.at)}</td><td>${esc(r.login_id)}</td><td>${esc((r.kind&&r.kind!=="取り下げ"?r.kind+"：":"")+r.conditions)}</td><td>${num(r.rows)}件</td>
    <td>${r.ok?'<span class="ok">取り下げました</span>':'<span class="ng">途中で止まりました</span>'}</td></tr>`).join("")+"</table>"
    :'<div class="empty">この会社では、まだ取り下げたことはありません</div>'}catch(e){t_history.innerHTML=`<span class="ng">${esc(e.message)}</span>`}}
 
@@ -651,6 +716,8 @@ def make_handler(app: App):
                     return self._send(200, app.report(q.get("name", [""])[0]), "text/html; charset=utf-8")
                 if u.path == "/api/update":
                     return self._send(200, app.update_info())
+                if u.path == "/api/sheet_ops":
+                    return self._send(200, app.sheet_ops())
                 if u.path == "/api/takedown/prepared":
                     return self._send(200, app.prepared(company))
                 if u.path == "/api/takedown/history":
@@ -698,6 +765,11 @@ def make_handler(app: App):
                     if body.get("preview"):  # 「取り下げる」の確認の文に件数を出すため、実行せずに中身だけ返す
                         return self._send(200, {"title": title})
                     return self._send(200, app.run(title, args))
+                if u.path == "/api/sheet_ops":
+                    return self._send(200, app.run(*app.sheet_ops_args(body)))
+                if u.path == "/api/ops_sheets":
+                    from . import sheet_ops
+                    return self._send(200, app.run(f"{sheet_ops.TAKEDOWN_SHEET}・{sheet_ops.STATUS_SHEET}を作る・整える", ["ops-sheets"]))
                 if u.path == "/api/update/github":
                     return self._send(200, app.update_from_github())
             except Exception as e:
@@ -745,8 +817,10 @@ def main() -> None:
     if "--no-auto-update" not in sys.argv and auto_update(App()):
         # 取り込んだ新しい版で開き直す（今動いているのは古い版のプログラムのため）
         sys.exit(subprocess.call([sys.executable, "-m", f"{__package__}.app", "--no-auto-update"]))
-    from . import plan
-    plan.configure(config.load("settings.json"))
+    from . import plan, sheet_ops
+    _s = config.load("settings.json")
+    plan.configure(_s)
+    sheet_ops.configure(_s)
     server = serve()
     try:
         server.serve_forever()

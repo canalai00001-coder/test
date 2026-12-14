@@ -257,7 +257,8 @@ def make_handler(st: State):
                 detail = "取出しファイル: <a href=/m66w/dl/sample.csv>rec_jobs_sample.csv</a> 全1件" if done else "実行までしばらくお待ち下さい"
                 old = ("<tr class=record><td>2026/11/15 09:00:00</td><td>募集管理（新）</td><td>完了</td>"
                        "<td>取出しファイル: <a href=/m66w/dl/old.csv>rec_jobs_old.csv</a> 全50000件</td></tr>") if st.old_done_row else ""
-                mine = (f"<tr class=record><td>2026/11/16 10:00:00</td><td>募集管理（新）</td><td>{'完了' if done else '待機中'}</td>"
+                # 予約するたびにリクエスト日時を変える（1回の試験で2回取り出すとき、前の予約の行と見分けられるように）
+                mine = (f"<tr class=record><td>2026/11/16 10:00:{max(st.export_reserved - 1, 0):02d}</td><td>募集管理（新）</td><td>{'完了' if done else '待機中'}</td>"
                         f"<td>{detail}</td></tr>") if st.export_reserved and not st.export_lost else ""
                 # 実物は、件数があっても「見つかりませんでした」の行が tbody.messages に残っている（見えないだけ）
                 empty = ("<tbody class=messages><tr><td colspan=5><p class=empty-message"

@@ -283,7 +283,7 @@ def cmd_schedule(args) -> int:
             print(f"入稿予定表 {p.row}行目は {done[p.key]['finished_at']} に実行済みです（やり直すときは --force）")
         targets = [p for p in targets if p.key not in done]
     # 取り下げ予定表（入稿はせず、取り下げだけをする行）。--row で入稿予定表の行を指定したときは動かさない
-    td_sheet = settings.get("takedown_sheet", "取り下げ予定表")
+    td_sheet = settings.get("takedown_sheet", "Q-mate_取り下げ予定表")
     td_rows = sc.read_takedown_plan(book.plan_table(td_sheet), today)
     if args.takedown_row:
         td_targets = [r for r in td_rows if r.row == args.takedown_row]
@@ -300,8 +300,8 @@ def cmd_schedule(args) -> int:
         for r in [r for r in td_targets if r.key in done]:
             print(f"取り下げ予定表 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
         td_targets = [r for r in td_targets if r.key not in done]
-    # 掲載状況変更（求人メモで指定した原稿のステータスを変える行）
-    st_sheet = settings.get("status_sheet", "掲載状況変更")
+    # ステータス変更（求人メモで指定した原稿のステータスを変える行）
+    st_sheet = settings.get("status_sheet", "Q-mate_ステータス変更")
     st_rows = sc.read_status_plan(book.plan_table(st_sheet), today)
     if getattr(args, "status_row", None):
         st_targets = [r for r in st_rows if r.row == args.status_row]
@@ -315,10 +315,10 @@ def cmd_schedule(args) -> int:
         st_targets = [r for r in st_targets if r.company in set(args.takedown_company)]
     if not args.force:
         for r in [r for r in st_targets if r.key in done]:
-            print(f"掲載状況変更 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
+            print(f"ステータス変更 {r.row}行目は {done[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
         st_targets = [r for r in st_targets if r.key not in done]
     if not targets and not td_targets and not st_targets:
-        print(f"入稿予定表・取り下げ予定表・掲載状況変更に、{today:%Y/%m/%d} に実行する行がありません")
+        print(f"入稿予定表・取り下げ予定表・ステータス変更に、{today:%Y/%m/%d} に実行する行がありません")
         return 0
 
     from . import accounts
@@ -336,7 +336,7 @@ def cmd_schedule(args) -> int:
             return 1
     from .status_change import merge_memos
     for r in st_targets:
-        print(f"掲載状況変更 {r.row}行目: {r.company} / 求人メモ {len(merge_memos([r.memos]))}件 / "
+        print(f"ステータス変更 {r.row}行目: {r.company} / 求人メモ {len(merge_memos([r.memos]))}件 / "
               f"{r.status or settings.get('status_change', {}).get('export_status', '全てのステータス')} → {r.to_status or '（空欄）'}")
         problem = accounts.login_problem(settings, r.company)
         if problem:
@@ -823,7 +823,7 @@ def _mark_done(done: dict, keys: list[str], info: dict) -> None:
 
 
 def _run_status_rows(st_targets, settings, args, book, st_sheet) -> int:
-    """掲載状況変更シートの行を実行する。失敗した行の数を返す。
+    """ステータス変更シートの行を実行する。失敗した行の数を返す。
 
     取り下げと同じく、会社が違う行は同時に動かし、同じ会社で対象ステータス・変更後ステータスが同じ行は
     1回にまとめる（求人メモを合わせて1回取り出し、1回取り込む）。
@@ -842,7 +842,7 @@ def _run_status_rows(st_targets, settings, args, book, st_sheet) -> int:
     parallel = getattr(args, "parallel", None) or settings.get("takedown", {}).get("parallel", 4)
     workers = max(1, min(int(parallel), len(groups)))
     if workers > 1:
-        print(f"\n{len(groups)}社の掲載状況変更を、{workers}社ずつ同時に行います"
+        print(f"\n{len(groups)}社のステータス変更を、{workers}社ずつ同時に行います"
               "（表示は先頭の [会社名] で見分けてください）", flush=True)
     done = _state("schedule.json")
 
@@ -853,7 +853,7 @@ def _run_status_rows(st_targets, settings, args, book, st_sheet) -> int:
             r = rows[0]
             memos = status_change.merge_memos(x.memos for x in rows)
             ranges = sc.row_ranges([x.row for x in rows])
-            log(f"=== 掲載状況変更 {ranges}行目 ===")
+            log(f"=== ステータス変更 {ranges}行目 ===")
             if not _claim(book, [x.row for x in rows], settings, args, sheet=st_sheet, log=log):
                 continue
             try:
@@ -1124,9 +1124,9 @@ def main(argv=None) -> int:
     s.add_argument("--takedown-row", type=int, help="取り下げ予定表のこの行だけを、実行日に関係なく実行する")
     s.add_argument("--takedown-only", action="store_true", help="取り下げ予定表の行だけを実行する（入稿予定表の行は動かさない）")
     s.add_argument("--takedown-company", action="append",
-                   help="取り下げ予定表・掲載状況変更のうち、この会社の行だけを実行する（何度でも指定できる）")
-    s.add_argument("--status-only", action="store_true", help="掲載状況変更の行だけを実行する（入稿・取り下げはしない）")
-    s.add_argument("--status-row", type=int, help="掲載状況変更のこの行だけを、実行日に関係なく実行する")
+                   help="取り下げ予定表・ステータス変更のうち、この会社の行だけを実行する（何度でも指定できる）")
+    s.add_argument("--status-only", action="store_true", help="ステータス変更の行だけを実行する（入稿・取り下げはしない）")
+    s.add_argument("--status-row", type=int, help="ステータス変更のこの行だけを、実行日に関係なく実行する")
     s.add_argument("--parallel", type=int, help="同時に取り下げる会社の数（省略時は settings.json の takedown.parallel）")
     s.set_defaults(func=cmd_schedule)
 

@@ -37,7 +37,7 @@ class TestPlanSheetOldName(unittest.TestCase):
                 return SimpleNamespace(title=name, get_all_values=lambda **kw: [["日付"], [name]])
             raise gspread.WorksheetNotFound(name)
         s = sheet.Spreadsheet({"spreadsheet_id": "BOOK", "service_account_file": "x",
-                               "plan_sheet": "Q-mate_入稿予定表", "plan_sheet_old_names": ["入稿予定表"]})
+                               "plan_sheet": "Q-mate_入稿予定表", "sheet_old_names": {"Q-mate_入稿予定表": ["入稿予定表"]}})
         s._book = SimpleNamespace(worksheet=worksheet)
         return s
 

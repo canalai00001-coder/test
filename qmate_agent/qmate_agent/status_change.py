@@ -1,6 +1,6 @@
 """Q-mate にある原稿の掲載状況（ステータス）を、求人メモで指定して変える（例：終了 → 公開）。
 
-スプレッドシートの「掲載状況変更」シートの行で行う。手順は取り下げと同じ形。
+スプレッドシートの「Q-mate_ステータス変更」シートの行で行う。手順は取り下げと同じ形。
   1. CSV取込画面の「テンプレート出力」で、対象ステータスの原稿を CSV で取り出す
      （求人メモが少なければメモ欄に1つずつ入れて Q-mate 側で絞る。多ければ全件を1回で取り出す）
   2. 指定した求人メモを含む行だけを残し、更新種別を「更新」、ステータスを変更後のものに書き換える
@@ -28,7 +28,7 @@ def memo_matcher(memos: list[str]):
 
 def run(company: str, memos: list[str], to_status: str, settings: dict, out_root: Path,
         export_status: str = "", headed: bool = False, dry_run: bool = False, log=print) -> dict:
-    """1社分の掲載状況変更。dry_run なら取り出しとファイル分けまでで止める。結果を dict で返す。"""
+    """1社分のステータス変更。dry_run なら取り出しとファイル分けまでで止める。結果を dict で返す。"""
     from .accounts import qmate_config
     from .uploader import QmateUploader
 
@@ -42,7 +42,7 @@ def run(company: str, memos: list[str], to_status: str, settings: dict, out_root
         raise RuntimeError("求人メモが空欄です。変えたい原稿の求人メモを入れてください")
     q = qmate_config(settings, company)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    label = f"掲載状況変更_{company}_{stamp}"
+    label = f"ステータス変更_{company}_{stamp}"
     out_dir = out_root / label
     cfg = dict(q, result_poll_times=sc.get("result_poll_times", q.get("result_poll_times", 0)))
     up = QmateUploader(cfg, headless=not headed, out_dir=out_dir)
@@ -77,7 +77,7 @@ def run(company: str, memos: list[str], to_status: str, settings: dict, out_root
         log(f"取り込み {i}/{len(chunks)}: {path.name}")
         r = up.upload(path, path.stem)
         if not r.ok:
-            raise RuntimeError(f"掲載状況変更の取り込みに失敗しました（{path.name}）: {r.message}")
+            raise RuntimeError(f"ステータス変更の取り込みに失敗しました（{path.name}）: {r.message}")
         result["uploaded"] = i
     return result
 

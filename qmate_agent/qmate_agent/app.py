@@ -168,14 +168,14 @@ class App:
                 "from": fmt(r.date_from), "to": fmt(r.date_to), "memo": r.memo, "keep": r.keep_memo, "status": r.status or "公開",
                 "result": results["takedown"].get(r.row, ""),
                 "done": is_done(r.key, results["takedown"].get(r.row, ""), done)}
-               for r in sc.read_takedown_plan(book.plan_table(settings.get("takedown_sheet", "取り下げ予定表")), today)]
+               for r in sc.read_takedown_plan(book.plan_table(settings.get("takedown_sheet", "Q-mate_取り下げ予定表")), today)]
         return {"today": fmt(today), "plans": plans, "takedowns": tds, "engines": self.engines(),
                 "companies": accounts.companies(settings)}
 
     @staticmethod
     def _results(book, settings) -> dict:
         out = {}
-        for key, sheet in (("plan", settings["plan_sheet"]), ("takedown", settings.get("takedown_sheet", "取り下げ予定表"))):
+        for key, sheet in (("plan", settings["plan_sheet"]), ("takedown", settings.get("takedown_sheet", "Q-mate_取り下げ予定表"))):
             table = book.plan_table(sheet)
             out[key], out[key + "_check"] = {}, {}
             if table:

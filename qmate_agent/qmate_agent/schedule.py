@@ -177,7 +177,7 @@ def read_takedown_plan(table: list[list], today: date) -> list[TakedownRow]:
 
 @dataclass
 class StatusRow:
-    """掲載状況変更シートの1行（求人メモで指定した原稿のステータスを変える）。"""
+    """ステータス変更シートの1行（求人メモで指定した原稿のステータスを変える）。"""
     row: int
     run_date: date | None
     company: str
@@ -193,7 +193,7 @@ class StatusRow:
 
 
 def read_status_plan(table: list[list], today: date) -> list[StatusRow]:
-    """掲載状況変更シート（1行目が見出し）から、会社が入っている行を読む。"""
+    """ステータス変更シート（1行目が見出し）から、会社が入っている行を読む。"""
     if not table:
         return []
     head = [header_name(h) for h in table[0]]

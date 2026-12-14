@@ -706,14 +706,12 @@ def cmd_takedown(args) -> int:
     """掲載開始日の期間の掲載中の原稿を、開始日・終了日を2年前・非掲載にして取り込み直す。"""
     from datetime import date
 
-    from . import takedown
-    from .csv_export import read_csv
-    from .exporter import HitomaneExporter
-    from .uploader import HitomaneUploader
+    from . import sheet_ops, takedown
 
     settings, rules = _settings(args), config.load("rules.json")
     try:
-        cond = takedown.Conditions(takedown.parse_day(args.date_from), takedown.parse_day(args.date_to))
+        cond = takedown.Conditions(takedown.parse_day(args.date_from), takedown.parse_day(args.date_to),
+                                   keep=sheet_ops.split_memos(getattr(args, "keep", "") or ""))
     except ValueError as e:
         print(e)
         return 1
@@ -728,33 +726,16 @@ def cmd_takedown(args) -> int:
     if prepared:
         print(f"今日の「確認だけ」（{prepared['prepared_at']}）のファイルを使います（取り出しは省きます）")
     else:
-        out = config.OUTPUT_DIR / f"取り下げ_{key}_{today:%Y%m%d}_{cond.label()}"
-        res = HitomaneExporter(info, settings["hitomane"], out, headed=args.headed).export(cond, out / "取り出し.csv")
-        if not res["file"]:
-            print("条件に合う原稿はありません。取り下げるものはありません")
-            return 0
-        exported = read_csv(Path(res["file"]).read_bytes(), "取り出し")
         try:
-            branch = takedown.pick_branch(exported, res["branches"])
+            prepared = _takedown_prepare(info, cond, settings, rules, args.headed, today)
         except RuntimeError as e:
             print(e)
             return 1
-        rw = takedown.rewrite(exported, cond, branch, today)
-        files = []
-        from .csv_export import split_rows, to_csv_bytes
-        for n, part in enumerate(split_rows(rw.manuscript, rules["max_rows_per_file"]), start=1):
-            f = out / f"取り下げ_{n}.csv"
-            f.write_bytes(to_csv_bytes(part, **settings["csv"]))
-            files.append(str(f))
-        prepared = {"searched": res["count"], "rows": len(rw.manuscript.rows), "skipped": rw.skipped,
-                    "new_date": rw.new_date, "branch": branch, "files": files if rw.manuscript.rows else []}
+        if prepared is None:
+            print("条件に合う原稿はありません。取り下げるものはありません")
+            return 0
         takedown.save_prepared(key, cond, {**prepared, "company": info.get("company", "")}, today)
-    b = prepared["branch"]
-    print(f"拠点: {b['name']}（{b['code']}）\n検索の件数: {prepared['searched']}件\n取り下げる原稿: {prepared['rows']}件")
-    for reason, n in prepared["skipped"].items():
-        print(f"  除いた原稿（{reason}）: {n}件")
-    print(f"書き換え: 開始日・終了日 → {prepared['new_date']}、ステータス → 非掲載")
-    print("ファイル: " + "、".join(prepared["files"]))
+    _print_prepared(prepared, f"開始日・終了日 → {prepared['new_date']}、ステータス → 非掲載")
     if args.prepare_only:
         print("確認だけのため、取り込んでいません。取り下げるときは --prepare-only を付けずに実行してください（今日のうちならこのファイルを使います）")
         return 0
@@ -764,12 +745,92 @@ def cmd_takedown(args) -> int:
     if not args.yes and input(f"{accounts.label(info)} の {prepared['rows']}件を取り下げますか？ [y/N] > ").strip().lower() != "y":
         print("中止しました")
         return 1
+    ok = _upload_prepared(info, prepared, settings, args.headed, cond.describe(), "取り下げ")
+    print("取り下げました" if ok else "取り下げは途中で止まりました。取込ファイル一覧を確かめてください")
+    return 0 if ok else 2
+
+
+def _export_for(info, cond, settings, headed, out: Path):
+    """cond の原稿を取り出して読む。無ければ (None, None)。"""
+    from .csv_export import read_csv
+    from .exporter import HitomaneExporter
+
+    res = HitomaneExporter(info, settings["hitomane"], out, headed=headed).export(cond, out / "取り出し.csv")
+    if not res["file"]:
+        return None, res
+    return read_csv(Path(res["file"]).read_bytes(), "取り出し"), res
+
+
+def _write_rewritten(rw, out: Path, stem: str, settings, rules) -> list[str]:
+    from .csv_export import split_rows, to_csv_bytes
+
+    files = []
+    for n, part in enumerate(split_rows(rw.manuscript, rules["max_rows_per_file"]), start=1):
+        f = out / f"{stem}_{n}.csv"
+        f.write_bytes(to_csv_bytes(part, **settings["csv"]))
+        files.append(str(f))
+    return files if rw.manuscript.rows else []
+
+
+def _takedown_prepare(info, cond, settings, rules, headed, today) -> dict | None:
+    """取り出して書き換え、取り込むファイルを作る（ヒトマネは変えない）。原稿が無ければ None。
+    拠点が決まらないなどで止めるときは RuntimeError。"""
+    from . import takedown
+
+    key = accounts.account_key(info)
+    out = config.OUTPUT_DIR / f"取り下げ_{key}_{today:%Y%m%d}_{cond.label()}"
+    exported, res = _export_for(info, cond, settings, headed, out)
+    if exported is None:
+        return None
+    branch = takedown.pick_branch(exported, res["branches"])
+    rw = takedown.rewrite(exported, cond, branch, today)
+    return {"searched": res["count"], "rows": len(rw.manuscript.rows), "skipped": rw.skipped,
+            "new_date": rw.new_date, "branch": branch,
+            "files": _write_rewritten(rw, out, "取り下げ", settings, rules)}
+
+
+def _status_prepare(info, r, settings, rules, headed, today) -> dict | None:
+    """ステータス変更の行 r（sheet_ops.StatusRow）の原稿を取り出し、ステータスを書き換えたファイルを作る。"""
+    from datetime import date as _date
+
+    from . import takedown
+
+    # 掲載にするときは非掲載の原稿も要るので「掲載のみ」で絞らない。期間が空欄なら全期間
+    cond = takedown.Conditions(r.start_from or _date(2000, 1, 1), r.start_to or _date(today.year + 5, 12, 31),
+                               posted_only=(r.to_status == "非掲載"))
+    key = accounts.account_key(info)
+    out = config.OUTPUT_DIR / f"ステータス変更_{key}_{datetime.now():%Y%m%d_%H%M%S}"
+    exported, res = _export_for(info, cond, settings, headed, out)
+    if exported is None:
+        return None
+    branch = takedown.pick_branch(exported, res["branches"])
+    rw = takedown.rewrite_status(exported, branch, r.memos, r.to_status, today)
+    return {"searched": res["count"], "rows": len(rw.manuscript.rows), "skipped": rw.skipped,
+            "new_date": rw.new_date, "branch": branch,
+            "files": _write_rewritten(rw, out, "ステータス変更", settings, rules)}
+
+
+def _print_prepared(prepared: dict, change: str, noun: str = "取り下げる原稿") -> None:
+    b = prepared["branch"]
+    print(f"拠点: {b['name']}（{b['code']}）\n検索の件数: {prepared['searched']}件\n{noun}: {prepared['rows']}件")
+    for reason, n in prepared["skipped"].items():
+        print(f"  除いた原稿（{reason}）: {n}件")
+    print(f"書き換え: {change}")
+    print("ファイル: " + ("、".join(prepared["files"]) or "（なし）"))
+
+
+def _upload_prepared(info, prepared: dict, settings, headed, conditions: str, kind: str) -> bool:
+    """作ったファイルを取り込み、記録（state/takedown.json）と控え（ドライブ）を残す。全部成功なら True。"""
+    from . import takedown
+    from .uploader import HitomaneUploader
+
     out_dir = Path(prepared["files"][0]).parent
-    results = HitomaneUploader(info, settings["hitomane"], out_dir, headed=args.headed).upload(
+    results = HitomaneUploader(info, settings["hitomane"], out_dir, headed=headed).upload(
         [Path(f) for f in prepared["files"]], register_work=False)  # もとからある原稿なのでお仕事番号は登録済み
     ok = len(results) == len(prepared["files"]) and all(r.ok for r in results)
-    takedown.record({"account": key, "company": info.get("company", ""), "login_id": info["login_id"],
-                     "conditions": cond.describe(), "rows": prepared["rows"], "ok": ok,
+    takedown.record({"account": accounts.account_key(info), "company": info.get("company", ""),
+                     "login_id": info["login_id"], "kind": kind,
+                     "conditions": conditions, "rows": prepared["rows"], "ok": ok,
                      "results": [{"file": r.file, "ok": r.ok, "message": r.message, "row": r.row_text} for r in results]})
     for r in results:
         print(f"{'成功' if r.ok else '失敗'}: {r.file} {r.message}\n  {r.row_text}")
@@ -777,8 +838,127 @@ def cmd_takedown(args) -> int:
         print(f"失敗したため、残りの {len(prepared['files']) - len(results)} ファイルは取り込んでいません")
     if ok:
         _backup_takedown(out_dir, prepared, settings)
-    print("取り下げました" if ok else "取り下げは途中で止まりました。取込ファイル一覧を確かめてください")
-    return 0 if ok else 2
+    return ok
+
+
+def cmd_sheet_ops(args) -> int:
+    """「ヒトマネ_取り下げ予定表」「ヒトマネ_ステータス変更」の今日の行（または指定の行）を実行し、実行結果を書く。"""
+    from datetime import date
+
+    from . import run_lock, sheet_ops, takedown
+
+    settings, rules = _settings(args), config.load("rules.json")
+    today = date.fromisoformat(args.date) if args.date else date.today()
+    _check_combined(settings)
+    ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
+    jobs = []  # (種類, シート名, 行)
+    for kind, sheet, read, only in (("取り下げ", sheet_ops.TAKEDOWN_SHEET, sheet_ops.read_takedown_plan, args.takedown_row),
+                                     ("ステータス変更", sheet_ops.STATUS_SHEET, sheet_ops.read_status_plan, args.status_row)):
+        if (args.takedown_row or args.status_row) and not only:
+            continue  # 行を指定したときは、指定したシートだけ
+        try:
+            rows = read(sheet_ops.SheetBook(ai, sheet).plan_table(), today)
+        except Exception as e:
+            if "WorksheetNotFound" in type(e).__name__:
+                continue  # シートが無ければ何もしない（操作画面の「シートを作る」で作れる）
+            print(f"「{sheet}」を読めませんでした：{e}")
+            return 1
+        picked = [r for r in rows if r.row in only] if only else [r for r in rows if r.run_date == today]
+        if args.company:
+            picked = [r for r in picked if r.company in args.company]
+        if not args.force:
+            finished = sheet_ops.done()
+            for r in [r for r in picked if r.key in finished]:
+                print(f"{sheet} {r.row}行目は {finished[r.key]['finished_at']} に実行済みです（やり直すときは --force）")
+            picked = [r for r in picked if r.key not in finished]
+        jobs += [(kind, sheet, r) for r in picked]
+    if not jobs:
+        print(f"{sheet_ops.TAKEDOWN_SHEET}・{sheet_ops.STATUS_SHEET}に、{today:%Y/%m/%d} に実行する行がありません"
+              if not (args.takedown_row or args.status_row) else "実行する行がありません")
+        return 0
+    cs = accounts.companies(settings)
+    print(f"{len(jobs)}行を{'確認だけ（ヒトマネは変えない）' if args.dry_run else '実行'}します")
+    for kind, sheet, r in jobs:
+        what = (f"掲載開始日 {r.start_from}〜{r.start_to}" + (f"・残すメモ「{'、'.join(r.keep)}」" if r.keep else "")
+                if kind == "取り下げ" else f"メモに「{'、'.join(r.memos)}」→ {r.to_status}")
+        print(f"  {sheet} {r.row}行目: {r.company} / {what}")
+    if not args.dry_run and not args.yes and input("ヒトマネの原稿を書き換えます。よろしいですか？ [y/N] > ").strip().lower() != "y":
+        print("中止しました")
+        return 1
+    failed = 0
+    for kind, sheet, r in jobs:
+        print(f"\n=== {sheet} {r.row}行目 ===")
+        book = sheet_ops.SheetBook(ai, sheet)
+        problem = r.problem()
+        info = None
+        if not problem:
+            try:
+                info = accounts.login_info(settings, company=accounts.find_company(cs, r.company)["code"])
+            except Exception as e:
+                problem = f"{r.company} の会社が分かりません：{e}"
+        if problem:
+            print(problem)
+            if not args.dry_run:
+                _sheet_result(book, r.row, f"❌実行しませんでした（{datetime.now():%m/%d %H:%M}）：{problem}")
+            failed += 1
+            continue
+        if not args.dry_run:
+            why = run_lock.claim(book, [r.row], settings, force=args.force)
+            if why:
+                print(f"飛ばします：{why}")
+                continue
+        try:
+            if kind == "取り下げ":
+                cond = takedown.Conditions(r.start_from, r.start_to, keep=r.keep)
+                prepared = _takedown_prepare(info, cond, settings, rules, args.headed, today)
+                change, label, conditions = "開始日・終了日を2年前・非掲載", "取り下げ済み", cond.describe()
+                noun = "取り下げる原稿"
+            else:
+                prepared = _status_prepare(info, r, settings, rules, args.headed, today)
+                change, label, noun = f"ステータス → {r.to_status}", "変更済み", "変える原稿"
+                conditions = f"メモに「{'、'.join(r.memos)}」→ {r.to_status}"
+            if prepared is None or not prepared["rows"]:
+                if prepared:
+                    _print_prepared(prepared, change, noun)
+                text, ok = f"{label}（{datetime.now():%m/%d %H:%M}）対象の原稿はありませんでした", True
+            else:
+                _print_prepared(prepared, change + (f"（{prepared['new_date']}）" if prepared["new_date"] and kind != "取り下げ" else ""), noun)
+                if args.dry_run:
+                    text, ok = f"確認だけ：{prepared['rows']}件", True
+                else:
+                    ok = _upload_prepared(info, prepared, settings, args.headed, conditions, kind)
+                    text = (f"{label}（{datetime.now():%m/%d %H:%M}）{prepared['rows']}件" if ok else
+                            f"❌途中で止まりました（{datetime.now():%m/%d %H:%M}）。取込ファイル一覧を確かめてください")
+        except Exception as e:  # ほかの行は続ける
+            text, ok = f"❌エラー（{datetime.now():%m/%d %H:%M}）：{e}", False
+        print(text)
+        if not ok:
+            failed += 1
+        if not args.dry_run:
+            _sheet_result(book, r.row, text)
+            if ok:
+                sheet_ops.mark_done(r.key, r.row, text)
+    print(f"\n{len(jobs)}行中 {len(jobs) - failed}行 OK" + (f"・{failed}行 失敗" if failed else ""))
+    return 2 if failed else 0
+
+
+def _sheet_result(book, row: int, text: str) -> None:
+    try:
+        book.write_plan_result(row, text)
+    except Exception as e:
+        print(f"（実行結果をシートに書けませんでした：{e}）")
+
+
+def cmd_ops_sheets(args) -> int:
+    """「ヒトマネ_取り下げ予定表」「ヒトマネ_ステータス変更」のシートを作る・見出しを整える。"""
+    from . import sheet_ops
+
+    settings = _settings(args)
+    _check_combined(settings)
+    ai = config.gspread_client(config.ROOT / settings["service_account_file"]).open_by_key(settings["spreadsheet_id"])
+    for line in sheet_ops.setup_sheets(ai):
+        print(line)
+    return 0
 
 
 def _backup_takedown(out_dir: Path, prepared: dict, settings: dict) -> None:
@@ -903,20 +1083,36 @@ def main(argv=None) -> int:
     s = sub.add_parser("takedown", help="掲載開始日の期間の掲載中の原稿を取り下げる（開始日・終了日を2年前・非掲載にして取り込み直す）")
     s.add_argument("--from", dest="date_from", required=True, help="掲載開始日の期間の初め（2026/10/01 の形）")
     s.add_argument("--to", dest="date_to", required=True, help="掲載開始日の期間の終わり（2026/10/31 の形）")
+    s.add_argument("--keep", default="", help="残すメモ：メモにこの文字を含む原稿は取り下げない（「、」区切りで複数）")
     s.add_argument("--prepare-only", action="store_true", help="確認だけ：取り出して件数を見る（取り込まない）")
     s.add_argument("--yes", action="store_true", help="確認を聞かずに取り下げる")
     s.add_argument("--headed", action="store_true", help="ブラウザを表示して動かす")
     s.add_argument("--user", help="使うログインID（省略時は settings の login_user）")
     s.add_argument("--company", help=COMPANY_HELP)
     s.set_defaults(func=cmd_takedown)
+    so = sub.add_parser("sheet-ops", help="ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更の今日の行を実行し、実行結果を書く")
+    so.add_argument("--takedown-row", type=int, action="append", help="取り下げ予定表のこの行だけを、実行日に関係なく実行する")
+    so.add_argument("--status-row", type=int, action="append", help="ステータス変更のこの行だけを、実行日に関係なく実行する")
+    so.add_argument("--company", action="append", help="この会社の行だけ（シートの「会社」と同じ書き方。何度でも指定できる）")
+    so.add_argument("--date", help="今日の代わりにこの日の行（2026-12-14 の形）")
+    so.add_argument("--dry-run", action="store_true", help="確認だけ：取り出して件数を見る（取り込まない・シートにも書かない）")
+    so.add_argument("--force", action="store_true", help="実行済みの行もやり直す")
+    so.add_argument("--yes", action="store_true", help="確認を聞かずに実行する")
+    so.add_argument("--headed", action="store_true", help="ブラウザを表示して動かす")
+    so.add_argument("--user", help="使うログインID（省略時は settings の login_user）")
+    so.set_defaults(func=cmd_sheet_ops)
+    os_ = sub.add_parser("ops-sheets", help="ヒトマネ_取り下げ予定表・ヒトマネ_ステータス変更のシートを作る・見出しを整える")
+    os_.set_defaults(func=cmd_ops_sheets)
     db = sub.add_parser("drive-backup", help="原稿のバックアップ先（共有ドライブ）を確かめる・送り直す")
     db.add_argument("files", nargs="*", help="送る CSV（省略すると保存先を確かめるだけ）")
     db.add_argument("--retry", action="store_true", help="送れなかった原稿を送り直す")
     db.set_defaults(func=cmd_drive_backup)
 
     args = ap.parse_args(argv)
-    from . import plan
-    plan.configure(config.load("settings.json"))
+    from . import plan, sheet_ops
+    _s = config.load("settings.json")
+    plan.configure(_s)
+    sheet_ops.configure(_s)
     for stream in (sys.stdout, sys.stderr):  # 画面（cp932）に出せない記号（▶ など）で止まらないように
         try:
             stream.reconfigure(errors="replace")

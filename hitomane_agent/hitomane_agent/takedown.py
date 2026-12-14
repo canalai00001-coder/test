@@ -21,13 +21,15 @@ class Conditions:
     start_from: date
     start_to: date
     posted_only: bool = True
+    keep: tuple = ()  # 残すメモ：メモにこの文字（どれか）を含む原稿は取り下げない
 
     def label(self) -> str:
         return f"{self.start_from:%Y%m%d}-{self.start_to:%Y%m%d}"
 
     def describe(self) -> str:
         return (f"掲載開始日 {self.start_from:%Y/%m/%d}〜{self.start_to:%Y/%m/%d}"
-                + ("・掲載のみ" if self.posted_only else ""))
+                + ("・掲載のみ" if self.posted_only else "")
+                + (f"・残すメモ「{'、'.join(self.keep)}」" if self.keep else ""))
 
 
 def parse_day(s: str) -> date:
@@ -76,6 +78,7 @@ def rewrite(ms: Manuscript, cond: Conditions, branch: dict, today: date) -> Rewr
     new = f"{two_years_ago(today):%Y/%m/%d}"
     i_start, i_end, i_status = (ms.headers.index(c) for c in ("開始日", "終了日", "ステータス"))
     i_code, i_name = ms.headers.index("拠点コード"), ms.headers.index("拠点")
+    i_memo = ms.headers.index("メモ")
     kept, skipped = [], {}
 
     def skip(reason):
@@ -89,6 +92,8 @@ def rewrite(ms: Manuscript, cond: Conditions, branch: dict, today: date) -> Rewr
             skip("掲載でない")
         elif start is None or not (cond.start_from <= start <= cond.start_to):
             skip("期間の外")
+        elif cond.keep and any(k in r[i_memo] for k in cond.keep):
+            skip("残すメモ")
         else:
             r = list(r)
             r[i_start] = r[i_end] = new
@@ -97,11 +102,57 @@ def rewrite(ms: Manuscript, cond: Conditions, branch: dict, today: date) -> Rewr
     return Rewritten(Manuscript(ms.name, [ms.headers] + kept), skipped, new)
 
 
+def one_year_later(d: date) -> date:
+    try:
+        return d.replace(year=d.year + 1)
+    except ValueError:  # 2/29
+        return d.replace(year=d.year + 1, day=28)
+
+
+def rewrite_status(ms: Manuscript, branch: dict, memos: tuple, to_status: str, today: date) -> Rewritten:
+    """取り出した原稿のうち、メモに memos のどれかを含む行のステータスを to_status（掲載／非掲載）にして返す。
+    取り下げと違い、日付は2年前にしない（あとで戻せる）。掲載に戻すとき、終了日が過ぎている（取り下げた原稿など）なら
+    開始日を今日・終了日を1年後にする（ヒトマネは終了日が過ぎた原稿を表示しないため。入れた日から1年後は入稿と同じ）。"""
+    if ms.headers != NEW_FORMAT:
+        raise ValueError("取り出した CSV の見出しが新フォーマットと違います。ステータス変更を止めます")
+    if to_status not in ("掲載", "非掲載"):
+        raise ValueError(f"変更後ステータスは「掲載」か「非掲載」です（「{to_status}」）")
+    if not memos:
+        raise ValueError("メモに含む文字がありません。全部の原稿を変えないよう止めます")
+    h = ms.headers
+    i_start, i_end, i_status = h.index("開始日"), h.index("終了日"), h.index("ステータス")
+    i_code, i_name, i_memo = h.index("拠点コード"), h.index("拠点"), h.index("メモ")
+    kept, skipped = [], {}
+    redated = 0
+
+    def skip(reason):
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+    for r in ms.raw_rows:
+        if r[i_code].strip() != branch["code"] or r[i_name].strip() != branch["name"]:
+            skip("拠点が違う")
+        elif not any(m in r[i_memo] for m in memos):
+            skip("メモが合わない")
+        elif r[i_status].strip() == to_status:
+            skip(f"すでに{to_status}")
+        else:
+            r = list(r)
+            r[i_status] = to_status
+            end = to_date(r[i_end])
+            if to_status == "掲載" and (end is None or end < today):
+                r[i_start], r[i_end] = f"{today:%Y/%m/%d}", f"{one_year_later(today):%Y/%m/%d}"
+                redated += 1
+            kept.append(r)
+    note = (f"終了日が過ぎていた {redated}件は開始日 {today:%Y/%m/%d}・終了日 {one_year_later(today):%Y/%m/%d} に"
+            if redated else "")
+    return Rewritten(Manuscript(ms.name, [ms.headers] + kept), skipped, note)
+
+
 # ---- 確認だけ のファイル ----
 
 def _key(account: str, cond: Conditions, today: date) -> str:
     """account は会社のコード（accounts.account_key）。会社が違えば別の確認になる。"""
-    return f"{today:%Y-%m-%d}|{account}|{cond.label()}|{int(cond.posted_only)}"
+    return f"{today:%Y-%m-%d}|{account}|{cond.label()}|{int(cond.posted_only)}|{'、'.join(cond.keep)}"
 
 
 def save_prepared(account: str, cond: Conditions, data: dict, today: date) -> None:
@@ -109,6 +160,7 @@ def save_prepared(account: str, cond: Conditions, data: dict, today: date) -> No
     all_ = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     all_ = {k: v for k, v in all_.items() if k.startswith(f"{today:%Y-%m-%d}|")}  # 前の日のものは消す
     all_[_key(account, cond, today)] = {**data, "conditions": cond.describe(), "account": account,
+                                         "keep": "、".join(cond.keep),
                                          "prepared_at": datetime.now().isoformat(timespec="seconds")}
     config.STATE_DIR.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(all_, ensure_ascii=False, indent=2), encoding="utf-8")
