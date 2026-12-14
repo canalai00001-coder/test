@@ -24,3 +24,31 @@ class TestCache(unittest.TestCase):
         book = SimpleNamespace(write_plan_result=mock.Mock(side_effect=RuntimeError("APIError: [429]")))
         cli._write_result(book, 19, "失敗（…）")  # 例外を投げない
         book.write_plan_result.assert_called_once()
+
+
+class TestPlanSheetOldName(unittest.TestCase):
+    """入稿予定表の名前を変えても、シートがまだ前の名前なら前の名前で読む（2026-12-14 Q-mate_入稿予定表 に改名）。"""
+
+    def _book(self, names):
+        import gspread
+
+        def worksheet(name):
+            if name in names:
+                return SimpleNamespace(title=name, get_all_values=lambda **kw: [["日付"], [name]])
+            raise gspread.WorksheetNotFound(name)
+        s = sheet.Spreadsheet({"spreadsheet_id": "BOOK", "service_account_file": "x",
+                               "plan_sheet": "Q-mate_入稿予定表", "plan_sheet_old_names": ["入稿予定表"]})
+        s._book = SimpleNamespace(worksheet=worksheet)
+        return s
+
+    def test_new_name_first(self):
+        s = self._book({"Q-mate_入稿予定表", "入稿予定表"})
+        self.assertEqual(s.plan_table()[1], ["Q-mate_入稿予定表"])
+
+    def test_falls_back_to_old_name(self):
+        s = self._book({"入稿予定表"})
+        self.assertEqual(s.plan_table()[1], ["入稿予定表"])
+
+    def test_other_sheets_do_not_fall_back(self):
+        s = self._book({"入稿予定表"})
+        self.assertEqual(s.plan_table("取り下げ予定表"), [])

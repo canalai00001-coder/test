@@ -24,7 +24,19 @@
  * 確認の列とセルの色は、行ごとではなくまとめて書く。
  */
 
-const QMATE_PLAN_SHEET_NAME = '入稿予定表';
+const QMATE_PLAN_SHEET_NAME = 'Q-mate_入稿予定表';
+// 前の名前（2026-12-14 に「入稿予定表」→「Q-mate_入稿予定表」に変えた）。新しい名前のシートが無いときはこちらを使う
+const QMATE_PLAN_SHEET_OLD_NAMES = ['入稿予定表'];
+
+// 入稿予定表のシート（新しい名前が無ければ前の名前）
+function qmatePlanSheet_(ss) {
+  const names = [QMATE_PLAN_SHEET_NAME].concat(QMATE_PLAN_SHEET_OLD_NAMES);
+  for (let i = 0; i < names.length; i++) {
+    const sh = ss.getSheetByName(names[i]);
+    if (sh) return sh;
+  }
+  return null;
+}
 // 総合土台（土台をまとめた1冊。シート名の頭に「Q通勤_」「Q入寮_」）から読むときは 'ID#頭の文字' と書く
 // （例 '1VfqSQChF_YuQ5HpWIQ-S6-wHlVOl2xzUmrEtsICswrQ#Q通勤_'）。ツールの settings.json の base_spreadsheet_id と同じにする
 const QMATE_PLAN_BASE_IDS = {
@@ -73,7 +85,7 @@ function setupQmatePlanHelper() {
     QMATE_PLAN_TRIGGER_KEY, created.map(t => t.getUniqueId()).join(','));
   qmatePlanCleanListSheet_();
 
-  const sh = ss.getSheetByName(QMATE_PLAN_SHEET_NAME);
+  const sh = qmatePlanSheet_(ss);
   qmatePlanUpdate_(sh, qmatePlanColumns_(sh), { standby: true });
   qmatePlanOnOpen();
   ss.toast('入稿予定表の入力補助を設定しました', 'Q-mate', 5);
@@ -82,7 +94,7 @@ function setupQmatePlanHelper() {
 function qmatePlanOnOpen(e) {
   if (!qmatePlanIsMine_(e)) return; // 前の人が作った残りのトリガーなら何もしない
   try {
-    SpreadsheetApp.getUi().createMenu('入稿予定表')
+    SpreadsheetApp.getUi().createMenu('Q-mate_入稿予定表')
       .addItem('職種名の確認をやり直す', 'qmatePlanCheckAll')
       .addToUi();
   } catch (err) {
@@ -93,11 +105,11 @@ function qmatePlanOnOpen(e) {
 // 全部の行のプルダウンと「職種名の確認」を作り直す（毎朝6時・メニューから）
 function qmatePlanCheckAll(e) {
   if (!qmatePlanIsMine_(e)) return; // 前の人が作った残りのトリガーなら何もしない
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(QMATE_PLAN_SHEET_NAME);
+  const sh = qmatePlanSheet_(SpreadsheetApp.getActiveSpreadsheet());
   if (!sh) return;
   qmatePlanUpdate_(sh, qmatePlanColumns_(sh), { standby: true }); // スタンバイキーワードの候補も読み直す
   try {
-    SpreadsheetApp.getActiveSpreadsheet().toast('職種名の確認をやり直しました', '入稿予定表', 5);
+    SpreadsheetApp.getActiveSpreadsheet().toast('職種名の確認をやり直しました', 'Q-mate_入稿予定表', 5);
   } catch (err) {
     // 毎朝の自動実行では画面がないので何もしない
   }
@@ -113,7 +125,7 @@ function qmatePlanOnEdit(e) {
   }
   try {
     const sh = e.range.getSheet();
-    if (sh.getName() !== QMATE_PLAN_SHEET_NAME) return;
+    if ([QMATE_PLAN_SHEET_NAME].concat(QMATE_PLAN_SHEET_OLD_NAMES).indexOf(sh.getName()) < 0) return;
     const cols = qmatePlanColumns_(sh);
     const c1 = e.range.getColumn();
     const c2 = c1 + e.range.getNumColumns() - 1;

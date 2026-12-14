@@ -53,7 +53,21 @@ class Spreadsheet:
         return self.sheet_prefix + name
 
     def _ws(self, name: str):
-        return self.book.worksheet(self._real(name))
+        import gspread
+
+        try:
+            return self.book.worksheet(self._real(name))
+        except gspread.WorksheetNotFound:
+            # 入稿予定表の名前を変えたとき（plan_sheet_old_names）。シートの名前を変えるのと、
+            # 各PCのツールの更新の順番がずれても止まらないよう、前の名前でも探す
+            if name != self.settings.get("plan_sheet"):
+                raise
+            for old in self.settings.get("plan_sheet_old_names", []):
+                try:
+                    return self.book.worksheet(self._real(old))
+                except gspread.WorksheetNotFound:
+                    continue
+            raise
 
     def _add_ws(self, name: str, **kw):
         return self.book.add_worksheet(self._real(name), **kw)
