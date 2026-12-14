@@ -330,7 +330,7 @@ def cmd_schedule(args) -> int:
         default_st = (settings['takedown']['export_status'] if r.is_delete else
                       settings.get('status_change', {}).get('export_status', '全てのステータス'))
         print(f"ステータス変更 {r.row}行目: {r.company} / {describe(r.date_from, r.date_to)}"
-              f"{f' / メモに「{r.memo}」を含む' if r.memo else ''}"
+              f"{_memo_label(r.memo)}"
               f"{' / 残すメモ「' + '、'.join(takedown_keeps(r.keep_memo)) + '」' if r.keep_memo else ''} / 対象ステータス "
               f"{r.status or default_st} → "
               + (f"削除（取り下げ・{settings['takedown']['update_type']}）" if r.is_delete else (r.to_status or "（空欄）")))
@@ -485,6 +485,15 @@ def _fill_standby(v: dict, settings: dict, values: list | None = None, fields: l
     if values is not None and fields is not None:
         values[fields.index("スタンバイキーワード")] = kw
     print(f"スタンバイキーワード（空欄のため、スタンバイキーワードのブックから選びました）: {kw}")
+
+
+def _memo_label(memo: str) -> str:
+    """「メモに含む文字」の表示。求人メモの一覧を貼ったときは件数だけにする。"""
+    from .takedown import memo_list
+    ms = memo_list(memo)
+    if len(ms) > 1:
+        return f" / 求人メモ{len(ms)}件のどれかを含む（{ms[0]} ほか）"
+    return f" / メモに「{memo}」を含む" if memo else ""
 
 
 def _generate_locally(p, c, t, settings, rules, today, run_id, args, record_usage=True, ignore_cooldown=False):

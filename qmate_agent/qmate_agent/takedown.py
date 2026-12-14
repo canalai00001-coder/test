@@ -27,10 +27,16 @@ def memo_date(memo: str) -> date | None:
         return None
 
 
+def memo_list(memo: str) -> list[str]:
+    """「メモに含む文字」を1つずつに分ける（改行・「、」・「,」区切りで複数書ける。求人メモの一覧を貼ってもよい）。"""
+    return list(dict.fromkeys(keep_memos(memo)))
+
+
 def memo_filter(date_from: date | None, date_to: date | None, memo: str = "") -> str:
-    """Q-mate のテンプレート出力のメモ欄に入れる文字。1日だけなら「-261104-」で Q-mate 側で絞る。"""
-    if memo:
-        return memo
+    """Q-mate のテンプレート出力のメモ欄に入れる文字。1日だけなら「-261104-」で Q-mate 側で絞る。
+    メモを複数書いたときは Q-mate 側では絞れない（1つしか入れられない）ので、期間だけで取り出して row_filter で絞る。"""
+    if len(memo_list(memo)) == 1:
+        return memo_list(memo)[0]
     if date_from and date_from == date_to:
         return f"-{date_from:%y%m%d}-"
     return ""
@@ -65,10 +71,13 @@ def row_filter(date_from: date | None, date_to: date | None, memo: str = "", kee
     関数の kept に、残すメモで残した件数が入る。
     """
     keeps = keep_memos(keep_memo)
+    wants = memo_list(memo)
 
     def keep(memo_value: str) -> bool:
-        if memo and memo not in memo_value:
-            return False
+        if wants:
+            hit = next((w for w in wants if w in memo_value), None)
+            if hit is None:
+                return False
         if date_from or date_to:
             d = memo_date(memo_value)
             if d is None or (date_from and d < date_from) or (date_to and d > date_to):
@@ -76,8 +85,11 @@ def row_filter(date_from: date | None, date_to: date | None, memo: str = "", kee
         if any(k in memo_value for k in keeps):
             keep.kept += 1
             return False
+        if wants:
+            keep.matched.add(hit)
         return True
     keep.kept = 0
+    keep.matched = set()
     return keep
 
 
@@ -197,7 +209,8 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
     up = QmateUploader(cfg, headless=not headed, out_dir=out_dir)
 
     queries = memo_filters(date_from, date_to, memo)
-    query = "・".join(q for q in queries if q)
+    wants = memo_list(memo)
+    query = f"求人メモ{len(wants)}件のどれか" if len(wants) > 1 else "・".join(q for q in queries if q)
     span = describe(date_from, date_to)
     log(f"Q-mate のテンプレート出力で「{status}」の原稿を取り出します（{span}"
         f"{f'、メモ「{query}」で絞り込み' if query else ''}"
@@ -218,6 +231,11 @@ def run(company: str, settings: dict, out_root: Path, headed: bool = False, dry_
         chunks, total = make_chunks(src, out_dir, label, td["update_type"], td["status"], td.get("chunk_rows", 10000),
                                     keep=keep, slim=td.get("slim_csv", False), full_zip=full_zip, **settings["csv"])
     kept = keep.kept if keep else 0
+    if len(wants) > 1:
+        missing = [w for w in wants if w not in keep.matched]
+        log(f"書いた求人メモ {len(wants)}件 のうち {len(wants) - len(missing)}件 が見つかりました"
+            + (f"。見つからない {len(missing)}件（「{status}」に無い・すでに取り下げ済み・期間外・書き違い）：" +
+               "、".join(missing[:5]) + ("…" if len(missing) > 5 else "") if missing else ""))
     log((f"「{to_status}」に変える原稿: {total}件（すでに「{to_status}」の原稿は飛ばします。" if change else
          f"取り下げる原稿: {total}件（") + f"{len(chunks)}ファイルに分けました）"
         + (f"。残すメモ（{'、'.join(keeps)}）に当たる {kept}件 は残します" if keeps else ""))

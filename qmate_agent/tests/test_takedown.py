@@ -307,3 +307,20 @@ class TestStatusChangeInOneSheet(unittest.TestCase):
     def test_unknown_status_stops(self):
         with self.assertRaisesRegex(RuntimeError, "読めません"):
             takedown.run("A社", {"takedown": {}}, Path(tempfile.mkdtemp()), to_status="公開中")
+
+
+class TestManyMemos(unittest.TestCase):
+    """「メモに含む文字」に求人メモの一覧（改行区切り）を貼ると、そのどれかを含む原稿だけを対象にする。"""
+
+    def test_filters_and_queries(self):
+        from datetime import date as d
+        from qmate_agent import takedown as td
+        memos = "22-261119-1-1-9-1-A社/K\n22-261205-1-1-9-2-A社/K◎25\n22-261119-1-1-9-1-A社/K"
+        self.assertEqual(len(td.memo_list(memos)), 2)
+        self.assertEqual(td.memo_filters(d(2026, 11, 12), d(2026, 12, 5), memos), ["-2611", "-2612"])
+        self.assertEqual(td.memo_filters(None, None, "22-261119-1"), ["22-261119-1"])
+        keep = td.row_filter(d(2026, 11, 12), d(2026, 12, 5), memos)
+        self.assertTrue(keep("22-261119-1-1-9-1-A社/K"))
+        self.assertTrue(keep("22-261205-1-1-9-2-A社/K◎25"))
+        self.assertFalse(keep("22-261205-1-1-9-3-A社/K◎25"))
+        self.assertEqual(len(keep.matched), 2)

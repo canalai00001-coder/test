@@ -165,7 +165,7 @@ class App:
                   "done": is_done(p.key, results["plan"].get(p.row, ""), done)}
                  for p in sc.read_plan(book.plan_table(), today)]
         tds = [{"row": r.row, "date": fmt(r.run_date), "today": r.run_date == today, "company": r.company,
-                "from": fmt(r.date_from), "to": fmt(r.date_to), "memo": r.memo, "keep": r.keep_memo,
+                "from": fmt(r.date_from), "to": fmt(r.date_to), "memo": _short_memo(r.memo), "keep": r.keep_memo,
                 "status": r.status or ("公開" if r.is_delete else "全て"), "to": "削除" if r.is_delete else (r.to_status or "（空欄）"),
                 "result": results["takedown"].get(r.row, ""),
                 "done": is_done(r.key, results["takedown"].get(r.row, ""), done)}
@@ -243,6 +243,13 @@ class App:
             cmd += ["--target", str(pkgs), "--disable-pip-version-check"]
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         return {"pip_ok": r.returncode == 0, "pip": (r.stdout + r.stderr)[-2000:]}
+
+
+def _short_memo(memo: str) -> str:
+    """求人メモの一覧を貼った「メモに含む文字」は、画面では件数だけ見せる。"""
+    from .takedown import memo_list
+    ms = memo_list(memo)
+    return f"求人メモ{len(ms)}件（{ms[0]} ほか）" if len(ms) > 1 else memo
 
 
 def apply_zip(data: bytes, subdir: str) -> int:
