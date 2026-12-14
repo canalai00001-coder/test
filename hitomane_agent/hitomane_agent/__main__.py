@@ -546,10 +546,12 @@ def _generate_plan(plans, gen_targets, base, settings, today) -> dict:
         problem = p.problem()
         if problem:
             results[p.row] = generator.GroupResult(t.group_id, "", p.company, p.category, [t], error=problem)
+            _carry_number(continuation, t, results[p.row])
             continue
         if p.shisaku:
             if reader is None and why and generator._content_category(p.category) in ("重め", "軽め"):
                 results[p.row] = generator.GroupResult(t.group_id, "", p.company, p.category, [t], error=why)
+                _carry_number(continuation, t, results[p.row])
                 continue
             rs = shisaku.run(sbase, [t], reader, today=today, continuation=continuation, guard=guard)
         else:
@@ -557,8 +559,17 @@ def _generate_plan(plans, gen_targets, base, settings, today) -> dict:
                                guard=guard)
         if rs:
             results[p.row] = rs[0]
+        _carry_number(continuation, t, results.get(p.row))
     guard.save()
     return results
+
+
+def _carry_number(continuation: dict, t, result) -> None:
+    """作れなかった行の「募集番号の先頭」を、同じ会社の次の行に引き継ぐ（作れなかった行は番号を使っていない）。
+    引き継がないと、会社の最初の行が作れなかったとき、残りの行が全部「募集番号の先頭が空です」で止まる（2026-12-14）。"""
+    failed = result is None or bool(getattr(result, "error", ""))
+    if failed and t.entry_prefix and not continuation.get(t.company):
+        continuation[t.company] = t.entry_prefix
 
 
 def cmd_compare(args) -> int:

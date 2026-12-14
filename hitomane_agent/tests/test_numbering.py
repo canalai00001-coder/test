@@ -57,6 +57,18 @@ class TestFindLast(unittest.TestCase):
         exists, _, _ = prefix_search(["B1"])
         self.assertIsNone(n.find_last("A", exists))
 
+    def test_numbers_not_starting_with_1(self):
+        # 2026-12-14 のエイトビィ：番号が eightbee221635〜 だけで、1・10・100… で始まる番号が無い（前は「eightbee2」と答えた）
+        codes = [f"eightbee{i}" for i in range(221635, 226635)]
+        count, _, calls = prefix_search(codes)
+        self.assertEqual(n.find_last("eightbee", count), 226634)
+        self.assertLess(len(calls), 120)
+
+    def test_not_starting_with_1_with_gap(self):
+        codes = [f"Y{i}" for i in range(269290, 270000)] + [f"Y{i}" for i in range(275000, 275400)]
+        count, _, _ = prefix_search(codes)
+        self.assertEqual(n.find_last("Y", count), 275399)
+
     def test_split(self):
         self.assertEqual(n.split("Bow28648"), ("Bow", "28648"))
         self.assertEqual(n.split("canalbenefits000199"), ("canalbenefits", "000199"))

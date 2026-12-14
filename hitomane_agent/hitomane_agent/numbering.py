@@ -42,17 +42,22 @@ def find_last(stem: str, count) -> int | None:
     while width < 12 and exists(stem + "1" + "0" * width):
         width += 1
     lo, hi = 10 ** (width - 1), 10 ** width - 1
-    if not exists(stem + str(lo)):  # 桁数のいちばん小さい数が無い（1〜9 だけの会社など）
-        for d in range(9, 0, -1):
-            if exists(stem + str(d)):
-                return d
-        return None
-    while lo < hi:  # まず二分探索（番号が切れ目なく続いていれば、これが最後）
-        mid = (lo + hi + 1) // 2
-        if exists(stem + str(mid)):
-            lo = mid
-        else:
-            hi = mid - 1
+    if not exists(stem + str(lo)):
+        # 1・10・100… で始まる番号が無い会社（エイトビィは eightbee22xxxx で、1桁と見誤って「eightbee2」と答えた。
+        # 2026-12-14）。上の数字から、続きのある いちばん大きい数字をたどって桁数を決める
+        top = _greedy_top(stem, exists)
+        if not top:
+            return None
+        if len(top) <= width:
+            return int(top)
+        width, lo = len(top), 10 ** (len(top) - 1) - 1  # 二分探索はせず、下の「上の桁から確かめる」で探す
+    else:
+        while lo < hi:  # まず二分探索（番号が切れ目なく続いていれば、これが最後）
+            mid = (lo + hi + 1) // 2
+            if exists(stem + str(mid)):
+                lo = mid
+            else:
+                hi = mid - 1
 
     # 取り下げで途中が抜けていると二分探索は抜けの手前で止まるので、その先にまだ無いか確かめる。
     # 上の桁から、その桁数の番号がある いちばん大きい数字を選んでいく。
@@ -78,7 +83,24 @@ def find_last(stem: str, count) -> int | None:
         return None
 
     got = descend("")
-    return int(got) if got is not None else lo
+    if got is not None:
+        return int(got)
+    return lo if lo >= 10 ** (width - 1) else None
+
+
+def _greedy_top(stem: str, exists) -> str:
+    """stem のあとに、上の桁から「続きのある いちばん大きい数字」を足していった数字の列（いちばん長く続くもの）。"""
+    p = ""
+    while len(p) < 12:
+        for d in range(9, -1, -1):
+            if not p and d == 0:
+                continue
+            if exists(stem + p + str(d)):
+                p += str(d)
+                break
+        else:
+            break
+    return p
 
 
 def cover(a: int, b: int) -> list[str]:
