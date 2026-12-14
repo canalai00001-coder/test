@@ -32,6 +32,8 @@ STANDBY_KEYWORDS_FALLBACK = ["急募採用", "高収入", "未経験OK", "覚え
 TITLE_MEASURE_2_PHRASES = ["年間休日120日", "交通費支給", "20代・30代活躍"]
 TITLE_MAX_BENEFIT_WORDS = 3
 TITLE_LIMIT = 50
+# タイトル2(施策) の部品（固定・待遇・ターゲット層）を読むシート。2026-12 に「タイトル(施策)」が「タイトル」に改名されたので両方読む
+MEASURE2_SHEETS = ("タイトル(施策)", "タイトル")
 COOLDOWN_DAYS = 30
 COMMUTE_CODE = {"通勤": 1, "入寮": 2}
 EMPLOYMENT_CODE = {"正社員（人材紹介）": 1, "契約社員（人材紹介）": 2, "その他": 3}
@@ -149,6 +151,12 @@ def standby_header_row(values) -> int:
     return -1
 
 
+def has_measure2_headers(values) -> bool:
+    """先頭6行に「固定」と「待遇」の見出しがある（タイトル2(施策)の部品のシート）。"""
+    cells = {re.sub(r"[\s　]", "", unicodedata.normalize("NFKC", text(v))) for row in values[:6] for v in row[:40]}
+    return any(re.fullmatch(r"固定[12]?", c) for c in cells) and any(c.startswith("待遇") for c in cells)
+
+
 def classify(name: str, values, dorm: bool = False) -> str:
     """GAS の classifySheet_ と同じ順番で、シートの役割を決める（dorm なら入寮用 GAS の判定）。"""
     n = name.strip()
@@ -161,7 +169,7 @@ def classify(name: str, values, dorm: bool = False) -> str:
             return "nyuryo_titles"
         if "時給" in n:
             return "hourly"
-    elif n == "タイトル(施策)":
+    elif n == "タイトル(施策)" or (n in MEASURE2_SHEETS and has_measure2_headers(values)):
         return "measure2"
     m = re.fullmatch(r"\d+(重め|軽め)", name)
     if m:

@@ -364,3 +364,20 @@ class TestReuseWhenAllTitlesUsed(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重複警告"):
             gen.generate(g.Request(category="7軽め", company="AspiRove株式会社", count=2, night="夜勤あり",
                                    salary_pattern="基本", title_choice="7軽め｜チョークの製造"))
+
+
+class TestRenamedMeasure2Sheet(unittest.TestCase):
+    """2026-12 に「タイトル(施策)」が「タイトル」に改名された。見出しに 固定・待遇 があれば タイトル2 の部品として読む。"""
+
+    def test_title_sheet_with_measure2_headers(self):
+        renamed = [["", "", "", "", "", "", "", "", "", "", "", "", "9検査 → R列"], [],
+                   ["", "", "職種名", "", "二交代・夜勤あり/なし", "", "固定", "", "待遇", "", "ターゲット層"],
+                   ["1", "「", "くるまの製造スタッフ", "」", "二交代・夜勤なし", "／", "年間休日120日", "／", "日払いOK", "／", "20代在籍"],
+                   ["2", "「", "", "」", "二交代・夜勤なし", "／", "年間休日120日", "／", "寮費0円", "／", "30代在籍"]]
+        sheets = [(n, f) for n, f in base_sheets() if n not in ("タイトル", "タイトル(施策)")] + [("タイトル", lambda: renamed)]
+        b = g.load_bank(sheets, {"クルマ"})
+        self.assertEqual(b.measure2, {"fixed1": ["年間休日120日"], "benefit": ["日払いOK", "寮費0円"],
+                                      "fixed2": ["20代在籍", "30代在籍"]})
+
+    def test_old_title_sheet_is_still_title1(self):
+        self.assertEqual(g.classify("タイトル", base_sheets()[5][1]()), "title_parts")
