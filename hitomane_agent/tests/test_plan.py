@@ -141,6 +141,7 @@ class TestSchedule(unittest.TestCase):
         FakeUploader.calls, FakeUploader.ok, FakeUploader.total_value = [], True, 100
         FakeUploader.branches, FakeUploader.infos = [{"code": "B001", "name": "CB株式会社"}], []
         FakeUploader.last, FakeUploader.in_use, FakeUploader.checked = None, [], []
+        FakeUploader.reserved_ok = None
 
     def cli(self, *argv):
         buf = io.StringIO()
@@ -189,6 +190,15 @@ class TestSchedule(unittest.TestCase):
         # 次に作るときは、入稿した職種名を避ける（このパソコンの記録）
         u = plan.merge_usage(s.usage())
         self.assertTrue(any(r[0] == "canal benefits株式会社" for r in u.title_rows))
+
+    def test_number_advances_when_reserved_but_result_unknown(self):
+        # 2026-12-21 の土：取込予約で Timeout になったが、予約はヒトマネに入っていた。次の行が同じ番号を使わないよう、
+        # 予約を押した時点で続きを覚えておく
+        FakeUploader.reserved_ok = False
+        code, out = self.cli("--yes", "--row", "2")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(plan.entry_numbers(), {"canal benefits株式会社": "CB3"})  # CB1〜CB2 を予約したあと
+        self.assertFalse(self.book.ws.cells[(2, RES)].startswith("入稿済み"))
 
     def test_over_limit_is_not_uploaded(self):
         f = config.CONFIG_DIR / "rules.local.json"

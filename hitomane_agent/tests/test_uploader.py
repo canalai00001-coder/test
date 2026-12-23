@@ -37,6 +37,14 @@ class TestUploader(unittest.TestCase):
         self.assertFalse(self.st.imports[0]["dup"])  # 「上書きせずに取り込む」は外したまま
         self.assertTrue(Path(r.screenshot).exists())
 
+    def test_on_reserve_is_called_before_import(self):
+        # 取込予約を押す直前に呼ぶ（募集番号の続きを先に覚えるため）。呼んだ時点ではまだ取り込んでいない
+        seen = []
+        u = HitomaneUploader(self.info, OPTS, self.out, log=lambda *a: None)
+        u.on_reserve = lambda: seen.append(len(self.st.imports))
+        self.assertTrue(u.upload([self.csv], register_work=False)[0].ok)
+        self.assertEqual(seen, [0])
+
     def test_old_format(self):
         r = self.up(old_format=True)[0]
         self.assertTrue(r.ok, r.message)

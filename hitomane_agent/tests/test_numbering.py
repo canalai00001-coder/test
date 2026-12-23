@@ -69,6 +69,19 @@ class TestFindLast(unittest.TestCase):
         count, _, _ = prefix_search(codes)
         self.assertEqual(n.find_last("Y", count), 275399)
 
+    def test_starts_with_1_but_not_10(self):
+        # 2026-12-22 の Y Gift：ygift1… の番号は少しあるが ygift10… は無く、本体は ygift2xxxxx（前は「ygift2」と答えた）
+        codes = [f"ygift{i}" for i in range(150000, 150100)] + [f"ygift{i}" for i in range(269990, 294590)]
+        count, _, calls = prefix_search(codes)
+        self.assertEqual(n.find_last("ygift", count), 294589)
+        self.assertLess(len(calls), 120)
+
+    def test_single_short_code_1(self):
+        # 「A1」だけ1件あり、本体は A5xxx
+        codes = ["A1"] + [f"A{i}" for i in range(5000, 5300)]
+        count, _, _ = prefix_search(codes)
+        self.assertEqual(n.find_last("A", count), 5299)
+
     def test_split(self):
         self.assertEqual(n.split("Bow28648"), ("Bow", "28648"))
         self.assertEqual(n.split("canalbenefits000199"), ("canalbenefits", "000199"))

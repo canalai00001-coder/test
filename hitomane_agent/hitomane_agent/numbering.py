@@ -33,6 +33,14 @@ def split(code: str) -> tuple[str, str]:
 
 def find_last(stem: str, count) -> int | None:
     """count(検索語) が「その語で始まる募集番号の件数」を返すとき、stem のあとの数の最大を返す（無ければ None）。"""
+    seen = {}
+    raw = count
+
+    def count(w):  # 同じ検索語は1回だけ検索する
+        if w not in seen:
+            seen[w] = raw(w)
+        return seen[w]
+
     def exists(w):
         return count(w) > 0
 
@@ -42,10 +50,12 @@ def find_last(stem: str, count) -> int | None:
     while width < 12 and exists(stem + "1" + "0" * width):
         width += 1
     lo, hi = 10 ** (width - 1), 10 ** width - 1
-    if not exists(stem + str(lo)):
-        # 1・10・100… で始まる番号が無い会社（エイトビィは eightbee22xxxx で、1桁と見誤って「eightbee2」と答えた。
-        # 2026-12-14）。上の数字から、続きのある いちばん大きい数字をたどって桁数を決める
-        top = _greedy_top(stem, exists)
+    # 1・10・100… だけで桁数を決めると、本体の番号より短く見誤ることがある。上の数字から、続きのある いちばん大きい
+    # 数字をたどった番号のほうが長ければ、そちらの桁数を使う。
+    #   エイトビィ（2026-12-14）：eightbee22xxxx だけで 1 で始まる番号が無く、「eightbee2」と答えた
+    #   Y Gift（2026-12-22）：ygift1… は少しあるが ygift10… が無く、本体の ygift2xxxxx を見落として「ygift2」と答えた
+    top = _greedy_top(stem, exists)
+    if not exists(stem + str(lo)) or len(top) > width:
         if not top:
             return None
         if len(top) <= width:

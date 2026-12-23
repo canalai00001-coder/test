@@ -56,6 +56,9 @@ class HitomaneUploader:
         self.timeout_ms = opts.get("timeout_ms", 60000)
         self.poll = opts.get("poll_interval_ms", 5000) / 1000
         self.poll_times = opts.get("import_poll_times", 360)
+        # 「ファイル取込予約」を押す直前に呼ぶ（募集番号の続きを先に覚えるため）。押したあとに Timeout で止まっても
+        # 予約はヒトマネに残っていることがある（2026-12-21 の土）ので、結果を待たずに進める
+        self.on_reserve = None
 
     def _open(self, p):
         browser = site.launch(p, self.headed)
@@ -221,6 +224,8 @@ class HitomaneUploader:
                 d.accept()
             page.on("dialog", answer)
             try:
+                if self.on_reserve:
+                    self.on_reserve()
                 frame.locator("a.btn_operation_btn02").first.click()
                 page.wait_for_timeout(2000)
                 page.wait_for_load_state("networkidle")

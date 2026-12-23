@@ -23,9 +23,11 @@ class FakeUploader:
     last = None      # last_code() の答え（(最後の募集番号, 文字の部分) か None）
     in_use = []      # codes_in_use() の答え（ヒトマネにもうある募集番号）
     checked = []     # codes_in_use() に渡された募集番号
+    reserved_ok = None  # 取込予約のあと結果が分からず失敗した、をまねるときは False（on_reserve は呼ぶ）
 
     def __init__(self, info, opts, out_dir, headed=False, log=print):
         FakeUploader.infos.append(info)
+        self.on_reserve = None
 
     def total(self):
         return FakeUploader.total_value
@@ -43,6 +45,10 @@ class FakeUploader:
     def upload(self, files, old_format=False, register_work=True):
         FakeUploader.calls.append([Path(f).read_bytes() for f in files])
         FakeUploader.old_formats = getattr(FakeUploader, "old_formats", []) + [old_format]
+        if self.on_reserve and (FakeUploader.ok or FakeUploader.reserved_ok is False):
+            self.on_reserve()
+        if FakeUploader.reserved_ok is False:
+            return [UploadResult(Path(files[0]).name, False, "取込予約の操作中にエラー: Timeout 60000ms exceeded.")]
         return [UploadResult(Path(f).name, FakeUploader.ok, "取り込みが終わりました（完了）") for f in files]
 
 

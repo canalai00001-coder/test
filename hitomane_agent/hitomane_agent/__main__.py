@@ -657,6 +657,17 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
     if ask is not None and not ask():
         print("中止しました")
         return 1, "中止しました"
+    from . import generated, plan
+    if generated.exists(ms.name) and ms.rows:
+        # 取込予約を押す時点で募集番号の続きを覚える。結果を待つ間に Timeout・PC が止まるなどで終わっても、
+        # 予約した原稿はヒトマネに入ることがあり、次の行が同じ番号を使わないように（2026-12-21 の土、12-22 の Y Gift）。
+        # 予約が入らなかったときは番号が空くだけ（使い直さないので困らない）
+        company, last = generated.meta(ms.name)["company"], ms.rows[-1].get("募集番号", "")
+
+        def reserved():
+            with _STATE_LOCK:
+                plan.remember_number(company, last)
+        up.on_reserve = reserved
     results = up.upload(paths, old_format=ms.is_old_format)
     with _STATE_LOCK:
         workflow.record_upload(ms, results, key, info.get("company", ""))
@@ -667,7 +678,6 @@ def _import(ms, info, paths, settings, rules, headed=False, ask=None, stop_over_
         print(f"失敗したため、残りの {len(paths) - len(results)} ファイルは取り込んでいません")
     from . import drive_backup
     drive_backup.backup([p for p, r in zip(paths, results) if r.ok], settings)  # 取り込めたファイルだけ。失敗しても入稿は止めない
-    from . import generated, plan
     if ok and generated.exists(ms.name):
         with _STATE_LOCK:
             meta = generated.meta(ms.name)
